@@ -17,6 +17,8 @@ cd /path/to/probing_nli
 mkdir -p logs
 ```
 
+Make sure your latest files (including `run_activations.sbatch` and the Linux-compatible `pyproject.toml`/`uv.lock` without the Windows `flash_attn` wheel) are pushed and checked out on Snellius, or copied over directly.
+
 Make sure `data/sick/SICK_merged.json` is present. If not, copy it over or build it from the raw SICK files:
 
 ```bash
@@ -27,15 +29,19 @@ Make sure `data/sick/SICK_merged.json` is present. If not, copy it over or build
 
 ## 2. Set up the Python environment
 
-Rebuild `.venv` directly on Snellius instead of copying a local `.venv`. `pyproject.toml` pins Python `3.12.x` and `torch == 2.10.0+cu130`:
+Rebuild `.venv` directly on Snellius instead of copying a local `.venv`. `pyproject.toml` pins Python `3.12.x` and `torch == 2.10.0+cu130`; `uv` downloads its own standalone Python 3.12 automatically, so no Snellius Python module is required:
 
 ```bash
+# Optional: keep the uv download cache on shared scratch instead of $HOME
+export UV_CACHE_DIR="/scratch-shared/$USER/uv_cache"
+
 uv sync
 .venv/bin/python --version
 ```
 
+- `flash-attn` is intentionally omitted from `pyproject.toml`, so `activations.py` uses PyTorch's built-in `sdpa` backend (seeing `flash_attn not installed, falling back to sdpa attention.` is expected).
 - If step 4 reports a CUDA driver / `cu130` mismatch, install a matching PyTorch CUDA wheel inside `.venv`.
-- If your Snellius setup requires environment modules, uncomment/add the relevant `module load` lines in `run_activations.sbatch`.
+- If you explicitly want to use a Snellius Python module instead of `uv`-managed Python, uncomment/add the relevant `module load` lines in `run_activations.sbatch` so compute nodes match the build environment.
 
 ---
 
@@ -43,21 +49,21 @@ uv sync
 
 Redirect HuggingFace's cache off `$HOME` onto Snellius scratch storage before downloading (see [SURF Snellius Storage](https://servicedesk.surf.nl/wiki/spaces/WIKI/pages/85295828/Storage)): `/scratch-shared/$USER` is shared across login and compute nodes (no backups; files untouched for 14 days are auto-deleted, vs. 6 days on node-local `/scratch-local` / `$TMPDIR`).
 
-`aya_expanse` (`CohereLabs/aya-expanse-8b`) is a gated HuggingFace repository. `models.py` checks `huggingface_key.txt` (gitignored) first and falls back to `HF_TOKEN`:
+`aya_expanse` (`CohereLabs/aya-expanse-8b`) is a gated HuggingFace repository. `models.py` checks `huggingface_key.txt` (gitignored) first and falls back to the `HF_TOKEN` environment variable. It does **not** load `.env` files automatically, so source your `.env` before running `models.py` (make sure `.env` is kept out of git, since it is not listed in `.gitignore`):
 
 ```bash
 # Keep the HuggingFace download cache on shared scratch instead of ~/.cache/huggingface
 mkdir -p "/scratch-shared/$USER/hf_cache"
 export HF_HOME="/scratch-shared/$USER/hf_cache"
 
-# Either save your token to huggingface_key.txt, or export it:
-# export HF_TOKEN="hf_..."
+# Load HF_TOKEN from your .env file on Snellius (adjust the path if it lives outside the repo)
+set -a; source .env; set +a
 
 .venv/bin/python models.py
 ls -lh models/olmo_model models/aya_expanse
 ```
 
-> **Note:** `models.py` saves full checkpoints to `models/` (~30 GB), and `activations.py` loads them from `models/` with `local_files_only=True`. After verifying `models/` above, you can optionally delete `/scratch-shared/$USER/hf_cache` to free scratch quota (or leave it to auto-expire after 14 days); `HF_HOME` does not need to be set in `run_activations.sbatch`.
+> **Note:** `models.py` uses `huggingface_hub.snapshot_download(..., local_dir=...)` to download model files directly into `models/` (~30 GB total, resumable, no CPU RAM load or `save_pretrained` re-write). `activations.py` loads them from `models/` with `local_files_only=True`. Keep `models/` on storage with enough quota (e.g. `/scratch-shared/$USER`, symlinked from `models/` if the repo lives on `$HOME`). `HF_HOME` is only kept above as a safeguard for any auxiliary Hub cache files and does not need to be set in `run_activations.sbatch`.
 
 ---
 
@@ -80,7 +86,7 @@ nvidia-smi
 exit
 ```
 
-> **Note:** `debug` runs 2 small batches of `train` only and writes directly to `./data/`. Remove those debug files before running the real job if you want a clean directory.
+> **Note:** `debug` overrides batch size to `4`, runs 2 small batches of `train` only, and writes directly to `./data/`. Remove those debug files before running the real job if you want a clean directory.
 
 ### 4b. Full end-to-end test with task 0 (`olmo_model`, `en`)
 

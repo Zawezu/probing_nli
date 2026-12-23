@@ -82,15 +82,27 @@ class SpecialCase:
 
 
 class ActivationRecorder:
-    def __init__(self, model_name, tokenizer=None, hf_model=None) -> None:
+    def __init__(
+        self,
+        model_name,
+        tokenizer=None,
+        hf_model=None,
+        hypothesis_only: bool = False,
+    ) -> None:
         """
         Args:
             model_name: Key used to locate the model on disk and construct file paths.
             tokenizer: Pre-loaded HuggingFace tokenizer; loaded lazily if None.
             hf_model: Pre-loaded HuggingFace causal LM; loaded lazily if None.
+            hypothesis_only: If True, omit the premise from prompts and save outputs
+                under `<model_name>_hypothesis_only` so baseline files stay separate.
         """
         self.activations: dict[str, t.Tensor] = {}
         self.model_name: str = model_name
+        self.hypothesis_only: bool = hypothesis_only
+        self.output_name: str = (
+            f"{model_name}_hypothesis_only" if hypothesis_only else model_name
+        )
 
         self.tokenizer = tokenizer
         self.hf_model = hf_model
@@ -158,24 +170,26 @@ class ActivationRecorder:
     ) -> None:
         """write a single batch of activations for every layer."""
         if ensure_dir and acts_by_layer:
-            Path(get_activations_filepath(self.model_name, language, split, None, None)).mkdir(
+            Path(get_activations_filepath(self.output_name, language, split, None, None)).mkdir(
                 parents=True, exist_ok=True
             )
 
         for layer_num, acts in acts_by_layer.items():
-            metadata: dict[str, int | str | list[int]] = {
+            metadata: dict[str, int | str | bool | list[int]] = {
                 "layer": layer_num,
-                "model": self.model_name,
+                "model": self.output_name,
                 "batch_id": batch_id,
             }
+            if self.hypothesis_only:
+                metadata["hypothesis_only"] = True
             if sample_indices is not None:
                 metadata["sample_indices"] = sample_indices
 
-            data_to_save: dict[str, t.Tensor | dict[str, int | str | list[int]]] = {
+            data_to_save: dict[str, t.Tensor | dict[str, int | str | bool | list[int]]] = {
                 "activations": acts,
                 "metadata": metadata,
             }
-            save_path: str = get_activations_filepath(self.model_name, language, split, layer_num, batch_id)
+            save_path: str = get_activations_filepath(self.output_name, language, split, layer_num, batch_id)
 
             t.save(data_to_save, save_path)
             # print(
@@ -183,7 +197,7 @@ class ActivationRecorder:
             # )
 
         print(
-            f"Saved samples for batch {batch_id} to {get_activations_filepath(self.model_name, language, split, 'n', batch_id)}"
+            f"Saved samples for batch {batch_id} to {get_activations_filepath(self.output_name, language, split, 'n', batch_id)}"
         )
 
     def _save_batch_responses(
@@ -211,7 +225,7 @@ class ActivationRecorder:
                 "Cannot save batch responses. sample_indices length does not match."
             )
 
-        responses_filepath = get_responses_filepath(self.model_name, language, split, batch_id)
+        responses_filepath = get_responses_filepath(self.output_name, language, split, batch_id)
 
         if ensure_dir:
             Path(responses_filepath).parent.mkdir(parents=True, exist_ok=True)
@@ -290,7 +304,11 @@ class ActivationRecorder:
         # in the GPU loop).
         sentence_a_all = [pair[0] for pair in dataset.sentence_pairs]
         sentence_b_all = [pair[1] for pair in dataset.sentence_pairs]
-        all_messages = self.generate_messages_batch((sentence_a_all, sentence_b_all), language)
+        all_messages = self.generate_messages_batch(
+            (sentence_a_all, sentence_b_all),
+            language,
+            hypothesis_only=self.hypothesis_only,
+        )
         all_original_ids = dataset.original_ids
 
         if all_messages:
@@ -346,10 +364,10 @@ class ActivationRecorder:
 
         if save_to_disk:
             # Create output directories once per split instead of per layer/batch.
-            Path(get_activations_filepath(self.model_name, language, split, None, None)).mkdir(
+            Path(get_activations_filepath(self.output_name, language, split, None, None)).mkdir(
                 parents=True, exist_ok=True
             )
-            Path(get_responses_filepath(self.model_name, language, split, 0)).parent.mkdir(
+            Path(get_responses_filepath(self.output_name, language, split, 0)).parent.mkdir(
                 parents=True, exist_ok=True
             )
 
@@ -498,7 +516,7 @@ class ActivationRecorder:
         )  # type: ignore
         self.hf_model.eval()
 
-        get_n_layers_txt_filepath(self.model_name, len(self.hf_model.model.layers))
+        get_n_layers_txt_filepath(self.output_name, len(self.hf_model.model.layers))
 
     def get_number_of_layers(self) -> int:
         """Return the number of transformer layers in the model.
@@ -510,20 +528,33 @@ class ActivationRecorder:
         if self.hf_model is not None:
             return len(self.hf_model.model.layers)
         else:
-            print(f"Model not loaded. Getting the number of layers from {get_n_layers_txt_filepath(self.model_name)}")
+            print(f"Model not loaded. Getting the number of layers from {get_n_layers_txt_filepath(self.output_name)}")
             try:
-                return get_number_of_layers_from_file(self.model_name)
+                return get_number_of_layers_from_file(self.output_name)
             except FileNotFoundError:
                 print("Could not find . Loading model")
                 self.load_model()
                 return self.get_number_of_layers()
 
     @staticmethod
-    def generate_prompt(sent_a, sent_b, language) -> str:
-        """Format a premise/hypothesis pair as an NLI prompt in the given language.
+    def generate_prompt(sent_a, sent_b, language, hypothesis_only: bool = False) -> str:
+        """Format a premise/hypothesis pair (or hypothesis alone) as an NLI prompt.
 
         Supported languages: 'en', 'es', 'jp', 'nl'. Raises KeyError for others.
         """
+        if hypothesis_only:
+            match language:
+                case "en":
+                    return f"Hypothesis: {sent_b}\nClassification: "
+                case "es":
+                    return f"Hipótesis: {sent_b}\nClasificación: "
+                case "jp":
+                    return f"仮説：{sent_b}\n分類："
+                case "nl":
+                    return f"Hypothese: {sent_b}\nClassificatie: "
+                case _:
+                    raise KeyError(f"Language {language} is not supported")
+
         match language:
             case "en":
                 return f"Premise: {sent_a}\nHypothesis: {sent_b}\nClassification: "
@@ -537,7 +568,12 @@ class ActivationRecorder:
                 raise KeyError(f"Language {language} is not supported")
 
     @staticmethod
-    def generate_messages_batch(sentence_tuple_batch, language: str, few_shot: bool = False) -> list[list[dict]]:
+    def generate_messages_batch(
+        sentence_tuple_batch,
+        language: str,
+        few_shot: bool = False,
+        hypothesis_only: bool = False,
+    ) -> list[list[dict]]:
         """Build a batch of chat-formatted messages for NLI classification.
 
         Args:
@@ -545,14 +581,18 @@ class ActivationRecorder:
                 returned by the DataLoader.
             language: Language code used to select the system prompt and prompt template.
             few_shot: If True, prepend a single in-context example before the user prompt.
+            hypothesis_only: If True, omit the premise from each prompt.
 
         Returns:
             A list of message lists, each compatible with the tokenizer's chat template.
         """
+        if hypothesis_only and few_shot:
+            raise ValueError("hypothesis_only=True cannot be combined with few_shot=True (few-shot examples include a premise).")
+
         system_prompt = SYSTEM_PROMPTS[language]
 
         prompts: list[str] = [
-            ActivationRecorder.generate_prompt(sent_a, sent_b, language)
+            ActivationRecorder.generate_prompt(sent_a, sent_b, language, hypothesis_only=hypothesis_only)
             for sent_a, sent_b in zip(sentence_tuple_batch[0], sentence_tuple_batch[1])
         ]
 
@@ -973,10 +1013,16 @@ if __name__ == "__main__":
 
     batch_size = int(sys.argv[3])
 
-    try:
-        debug: bool = sys.argv[4] == "debug"
-    except IndexError:
-        debug = False
+    extra_args: list[str] = sys.argv[4:]
+    allowed_flags = {"debug", "hypothesis_only"}
+    unknown_flags = [flag for flag in extra_args if flag not in allowed_flags]
+    if unknown_flags:
+        raise ValueError(
+            f"Unknown flag(s): {', '.join(unknown_flags)}. Supported flags: debug, hypothesis_only."
+        )
+
+    debug: bool = "debug" in extra_args
+    hypothesis_only: bool = "hypothesis_only" in extra_args
 
     if debug:
         splits_to_generate = ["train"]
@@ -984,18 +1030,22 @@ if __name__ == "__main__":
         batch_size = 4
         print("Running in debug mode")
 
+    activation_recorder: ActivationRecorder = ActivationRecorder(
+        model_name, hypothesis_only=hypothesis_only
+    )
+
     ic(
         debug,
+        hypothesis_only,
         save_to_disk,
         amount_of_batches_to_generate,
         splits_to_generate,
         model_name,
+        activation_recorder.output_name,
         batch_size,
     )
 
     # ------------------------------
-
-    activation_recorder: ActivationRecorder = ActivationRecorder(model_name)
 
     special_cases: list[SpecialCase] = []
 
