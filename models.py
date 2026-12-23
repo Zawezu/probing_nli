@@ -1,8 +1,8 @@
 import argparse
 import os
-from transformers import AutoModelForCausalLM, AutoTokenizer
-from utils import MODELS_FOLDER, MODEL_IDS, MODEL_NAMES
 from pathlib import Path
+from huggingface_hub import snapshot_download
+from utils import MODELS_FOLDER, MODEL_IDS, MODEL_NAMES
 
 # Some models (e.g. CohereLabs/aya-expanse-8b) live in gated repositories and can only
 # be downloaded with an access token from an account that has accepted their terms.
@@ -35,19 +35,13 @@ def load_and_save_model(model_name: str) -> None:
     model_id: str = MODEL_IDS[model_name]
     token: str | None = get_huggingface_token()
 
-    # dtype="auto" keeps the checkpoint in its published precision (bfloat16 for all
-    # the models used here) instead of upcasting it to float32, which matters for the
-    # 7-8B models both while downloading and on disk.
-    model = AutoModelForCausalLM.from_pretrained(model_id, dtype="auto", token=token)
-    tokenizer = AutoTokenizer.from_pretrained(model_id, token=token)
-
     filepath: str = f"{MODELS_FOLDER}/{model_name}"
-
-    # Create directory if it doesn't exist
     Path(filepath).mkdir(parents=True, exist_ok=True)
 
-    model.save_pretrained(filepath)
-    tokenizer.save_pretrained(filepath)
+    # Download repository files directly into models/<model_name> without loading the
+    # checkpoint into RAM or re-serializing shards via save_pretrained.
+    snapshot_download(repo_id=model_id, local_dir=filepath, token=token)
+    print(f"Saved {model_name} to {filepath}")
 
 
 if __name__ == "__main__":
