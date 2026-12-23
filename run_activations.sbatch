@@ -19,7 +19,7 @@ set -euo pipefail
 
 MODELS=(olmo_model aya_expanse)
 LANGS=(en es nl jp)
-BATCH_SIZE=128
+BATCH_SIZE=256
 
 NUM_LANGS=${#LANGS[@]}
 MODEL=${MODELS[$((SLURM_ARRAY_TASK_ID / NUM_LANGS))]}
