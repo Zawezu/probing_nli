@@ -496,14 +496,16 @@ class ActivationRecorder:
     def load_model(self) -> None:
         """Load the tokenizer and model from a local directory.
 
-        Applies the chat template stored in CHAT_TEMPLATES, sets padding to the
-        left side, and writes the layer count to a text file so it can be read
-        without loading the model again later.
+        Applies the chat template stored in CHAT_TEMPLATES when present (otherwise
+        keeps the tokenizer's bundled template), sets padding to the left side,
+        and writes the layer count to a text file so it can be read without
+        loading the model again later.
         """
         model_filepath: str = f"{MODELS_FOLDER}/{self.model_name}"
         self.tokenizer = AutoTokenizer.from_pretrained(model_filepath, local_files_only=True)
 
-        self.tokenizer.chat_template = CHAT_TEMPLATES[self.model_name]
+        if self.model_name in CHAT_TEMPLATES:
+            self.tokenizer.chat_template = CHAT_TEMPLATES[self.model_name]
         self.tokenizer.padding_side = "left"
 
         self.hf_model = AutoModelForCausalLM.from_pretrained(

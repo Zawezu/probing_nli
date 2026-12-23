@@ -6,7 +6,7 @@
 #SBATCH --cpus-per-task=16
 #SBATCH --gpus=1
 #SBATCH --time=00:30:00
-#SBATCH --array=0-7
+#SBATCH --array=0-15
 #SBATCH --output=logs/%x_%A_%a.out
 #SBATCH --error=logs/%x_%A_%a.err
 
@@ -17,7 +17,7 @@
 
 set -euo pipefail
 
-MODELS=(olmo_model aya_expanse)
+MODELS=(olmo_model aya_expanse eurollm_9b llm_jp_3)
 LANGS=(en es nl jp)
 BATCH_SIZE=256
 

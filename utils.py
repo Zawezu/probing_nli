@@ -29,17 +29,21 @@ REVERSE_LABEL_MAP: dict[int, str] = {v: k for k, v in LABEL_MAP.items()}
 
 # Model constants
 MODELS_FOLDER = "models"
-MODEL_NAMES: list[str] = ["olmo_model", "aya_expanse"]
+MODEL_NAMES: list[str] = ["olmo_model", "aya_expanse", "eurollm_9b", "llm_jp_3"]
 MODEL_THESIS_NAMES: dict[str, str] = {
     "olmo_model": "olmo",
     "tiny_aya_global": "tiny aya",
     "aya_expanse": "aya expanse",
+    "eurollm_9b": "eurollm",
+    "llm_jp_3": "llm-jp-3",
 }
 MODEL_IDS: dict[str, str] = {
     # "olmo_model": "allenai/Olmo-3-1025-7B", # This model is not instruction-tuned, so I no longer use it
     "olmo_model": "allenai/Olmo-3-7B-Instruct",  # This is the instruction-tuned version of the same Olmo model
     "tiny_aya_global": "CohereLabs/tiny-aya-global",
     "aya_expanse": "CohereLabs/aya-expanse-8b",
+    "eurollm_9b": "utter-project/EuroLLM-9B-Instruct",
+    "llm_jp_3": "llm-jp/llm-jp-3-7.2b-instruct",
 }
 
 # Activations constants
@@ -158,15 +162,18 @@ COHERE_CHAT_TEMPLATE: str = (
     "{% if add_generation_prompt %}<|START_OF_TURN_TOKEN|><|CHATBOT_TOKEN|>{% endif %}"
 )
 
+CHATML_TEMPLATE: str = (
+    "{% for message in messages %}"
+    "{% if message['role'] == 'system' %}<|im_start|>system\n{{ message['content'] }}<|im_end|>\n"
+    "{% elif message['role'] == 'user' %}<|im_start|>user\n{{ message['content'] }}<|im_end|>\n"
+    "{% elif message['role'] == 'assistant' %}<|im_start|>assistant\n{{ message['content'] }}<|im_end|>\n"
+    "{% endif %}{% endfor %}"
+    "{% if add_generation_prompt %}<|im_start|>assistant\n{% endif %}"
+)
+
 CHAT_TEMPLATES = {
-    "olmo_model": (
-        "{% for message in messages %}"
-        "{% if message['role'] == 'system' %}<|im_start|>system\n{{ message['content'] }}<|im_end|>\n"
-        "{% elif message['role'] == 'user' %}<|im_start|>user\n{{ message['content'] }}<|im_end|>\n"
-        "{% elif message['role'] == 'assistant' %}<|im_start|>assistant\n{{ message['content'] }}<|im_end|>\n"
-        "{% endif %}{% endfor %}"
-        "{% if add_generation_prompt %}<|im_start|>assistant\n{% endif %}"
-    ),
+    "olmo_model": CHATML_TEMPLATE,
+    "eurollm_9b": CHATML_TEMPLATE,
     # Tiny Aya Global and Aya Expanse are both Cohere models and use the same turn
     # tokens, so they share this template. It deliberately leaves out the long default
     # preamble that ships with these models, so that the only instruction the model
