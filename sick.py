@@ -67,9 +67,7 @@ class SICKDirtyDataset(Dataset):
 
         match self.language:
             case "en":
-                filepath: str = (
-                    f"./{SICK_FOLDER}/{SICK_DIRTY_FOLDERS['en']}/{SICK_DIRTY_EN_FILE}"
-                )
+                filepath: str = f"./{SICK_FOLDER}/{SICK_DIRTY_FOLDERS['en']}/{SICK_DIRTY_EN_FILE}"
 
                 with open(filepath, "r", encoding="utf-8") as f:
                     next(f)  # Skip first line, since it is the column names
@@ -129,9 +127,7 @@ class SICKDirtyDataset(Dataset):
                         self.labels.append(LABEL_MAP[label])
                         self.original_ids.append(pair_ID)
             case "jp":
-                filepath: str = (
-                    f"./{SICK_FOLDER}/{SICK_DIRTY_FOLDERS['jp']}/{SICK_DIRTY_JP_FILE}"
-                )
+                filepath: str = f"./{SICK_FOLDER}/{SICK_DIRTY_FOLDERS['jp']}/{SICK_DIRTY_JP_FILE}"
 
                 with open(filepath, "r", newline="", encoding="utf-8") as f:
                     tsv_reader: csv.DictReader[str] = csv.DictReader(f, delimiter="\t")
@@ -139,15 +135,11 @@ class SICKDirtyDataset(Dataset):
                         if row["data"] != original_split:
                             continue
 
-                        self.sentence_pairs.append(
-                            (row["sentence_A_Ja"], row["sentence_B_Ja"])
-                        )
+                        self.sentence_pairs.append((row["sentence_A_Ja"], row["sentence_B_Ja"]))
                         self.labels.append(LABEL_MAP[row["entailment_label_Ja"]])
                         self.original_ids.append(int(row["pair_ID"]))
             case "nl":
-                filepath: str = (
-                    f"./{SICK_FOLDER}/{SICK_DIRTY_FOLDERS['nl']}/{SICK_DIRTY_NL_FILE}"
-                )
+                filepath: str = f"./{SICK_FOLDER}/{SICK_DIRTY_FOLDERS['nl']}/{SICK_DIRTY_NL_FILE}"
 
                 with open(filepath, "r", encoding="utf-8") as f:
                     next(f)  # Skip first line, since it is the column names
@@ -236,9 +228,7 @@ class SICKMergedDataset(Dataset):
                 )
                 self.original_ids.append(int(id))
 
-    def get_labels(
-        self, start: int = 0, end: int | None = None, probing_task: str = "standard"
-    ) -> list[int]:
+    def get_labels(self, start: int = 0, end: int | None = None, probing_task: str = "standard") -> list[int]:
         """Return integer labels for a slice of the dataset.
 
         Args:
@@ -271,9 +261,7 @@ def calculate_majority_class_baseline_f1(
     The majority class is determined from the training split.
     """
     train_dataset = SICKMergedDataset(language, "train", control_type)
-    majority_class: int = Counter(
-        train_dataset.get_labels(probing_task=probing_task)
-    ).most_common(1)[0][0]
+    majority_class: int = Counter(train_dataset.get_labels(probing_task=probing_task)).most_common(1)[0][0]
 
     test_dataset = SICKMergedDataset(language, "test", control_type)
     test_labels: list[int] = test_dataset.get_labels(probing_task=probing_task)
@@ -286,9 +274,7 @@ def get_dataset_and_dataloader(
     language, split, batch_size=1, force_original_labels=False
 ) -> tuple[SICKMergedDataset, DataLoader[tuple[tuple[str, str], dict[str, int], int]]]:
     """Construct a SICKMergedDataset and a non-shuffled DataLoader for it."""
-    dataset: SICKMergedDataset = SICKMergedDataset(
-        language, split, force_original_labels=force_original_labels
-    )
+    dataset: SICKMergedDataset = SICKMergedDataset(language, split, force_original_labels=force_original_labels)
 
     dataloader: DataLoader[tuple[tuple[str, str], dict[str, int], int]] = DataLoader(
         dataset, batch_size=batch_size, shuffle=False
@@ -320,22 +306,16 @@ def create_disjunct_control_labels(dataset_dict, unique_labels, amount_per_label
         label_ratios[f"{label_excluded}_out"] = {}
         # Calculate the ratio of each label if we exclude a particular label
         for label, amount in enumerate(amount_per_label):
-            label_ratios[f"{label_excluded}_out"][label] = amount / (
-                total_amount - amount_excluded
-            )
+            label_ratios[f"{label_excluded}_out"][label] = amount / (total_amount - amount_excluded)
         # Forcefully exclude the label by setting its ratio to 0
         label_ratios[f"{label_excluded}_out"][label_excluded] = 0
     print(f"Label ratios excluding each of the labels: {label_ratios}")
 
     for id, values in dataset_dict.items():
         original_label: int = values["standard_label"]
-        label_ratios_used: list[float] = list(
-            label_ratios[f"{original_label}_out"].values()
-        )
+        label_ratios_used: list[float] = list(label_ratios[f"{original_label}_out"].values())
         # print(f"label_ratios_used={label_ratios_used}")
-        disjunct_control_label: int = random.choices(
-            unique_labels, weights=label_ratios_used, k=1
-        )[0]
+        disjunct_control_label: int = random.choices(unique_labels, weights=label_ratios_used, k=1)[0]
         dataset_dict[id]["disjunct_control_label"] = disjunct_control_label
 
 
@@ -347,14 +327,10 @@ def create_non_disjunct_control_labels(dataset_dict, unique_labels, amount_per_l
     """
     print("Creating non-disjunct control labels")
     print(f"Amount per label: {amount_per_label}")
-    label_ratios: list[float] = [
-        amount / sum(amount_per_label) for amount in amount_per_label
-    ]
+    label_ratios: list[float] = [amount / sum(amount_per_label) for amount in amount_per_label]
     print(f"Label ratios: {label_ratios}")
     # Create list with the correct amounts of each label
-    control_labels: list[int] = random.choices(
-        unique_labels, label_ratios, k=sum(amount_per_label)
-    )
+    control_labels: list[int] = random.choices(unique_labels, label_ratios, k=sum(amount_per_label))
 
     # Add the control label to each row in the dataset
     for id in dataset_dict.keys():
@@ -405,9 +381,7 @@ def create_noun_based_control_labels(dataset_dict, unique_labels) -> None:
         noun_to_ids[noun].append(id)
 
     # Assign a random label to each distinct noun
-    noun_to_label: dict[str, int] = {
-        noun: random.choice(unique_labels) for noun in noun_to_ids
-    }
+    noun_to_label: dict[str, int] = {noun: random.choice(unique_labels) for noun in noun_to_ids}
 
     # Write the label back to each sentence pair
     for noun, ids in noun_to_ids.items():
@@ -416,9 +390,7 @@ def create_noun_based_control_labels(dataset_dict, unique_labels) -> None:
             dataset_dict[id]["noun_based_control_label"] = label
 
 
-def create_control_labels(
-    dataset_dict, disjunct: bool, predetermined_label_ratio: list[float] | None = None
-) -> None:
+def create_control_labels(dataset_dict, disjunct: bool, predetermined_label_ratio: list[float] | None = None) -> None:
     """Create all control label columns and write them into dataset_dict in place.
 
     When `predetermined_label_ratio` is None the class distribution is derived from
@@ -439,25 +411,17 @@ def create_control_labels(
             amount_per_label[standard_label] += 1
 
         if disjunct:
-            create_disjunct_control_labels(
-                dataset_dict, unique_labels, amount_per_label
-            )
+            create_disjunct_control_labels(dataset_dict, unique_labels, amount_per_label)
         else:
-            create_non_disjunct_control_labels(
-                dataset_dict, unique_labels, amount_per_label
-            )
+            create_non_disjunct_control_labels(dataset_dict, unique_labels, amount_per_label)
 
         create_id_hash_control_labels(dataset_dict, unique_labels)
         create_noun_based_control_labels(dataset_dict, unique_labels)
     else:
-        assert (
-            round(sum(list(predetermined_label_ratio)), 3) == 1.00
-        ), "predetermined_label_ratio must sum up to 1"
+        assert round(sum(list(predetermined_label_ratio)), 3) == 1.00, "predetermined_label_ratio must sum up to 1"
         total_amount_of_labels = len(dataset_dict.values())
         print(f"total_amount_of_labels: {total_amount_of_labels}")
-        amount_per_label = [
-            round(ratio * total_amount_of_labels) for ratio in predetermined_label_ratio
-        ]
+        amount_per_label = [round(ratio * total_amount_of_labels) for ratio in predetermined_label_ratio]
         create_disjunct_control_labels(dataset_dict, unique_labels, amount_per_label)
 
 
@@ -477,9 +441,7 @@ def create_merged_json(save=False) -> None:
         for split in SPLITS:
             dataset: SICKDirtyDataset = SICKDirtyDataset(language, split)
 
-            dataloader: DataLoader[tuple[tuple[str, str], int, int]] = DataLoader(
-                dataset, batch_size=1, shuffle=False
-            )
+            dataloader: DataLoader[tuple[tuple[str, str], int, int]] = DataLoader(dataset, batch_size=1, shuffle=False)
 
             for (sentence_a, sentence_b), label, original_id in dataloader:
                 id = str(original_id.item())
@@ -492,16 +454,10 @@ def create_merged_json(save=False) -> None:
                     merged_dataset_dict[id] = {}
                     seen_ids.add(id)
 
-                add_to_dict(
-                    merged_dataset_dict[id], f"sentence_a_{language}", sentence_a[0]
-                )
-                add_to_dict(
-                    merged_dataset_dict[id], f"sentence_b_{language}", sentence_b[0]
-                )
+                add_to_dict(merged_dataset_dict[id], f"sentence_a_{language}", sentence_a[0])
+                add_to_dict(merged_dataset_dict[id], f"sentence_b_{language}", sentence_b[0])
                 if language == "jp":
-                    add_to_dict(
-                        merged_dataset_dict[id], "standard_japanese_label", label.item()
-                    )
+                    add_to_dict(merged_dataset_dict[id], "standard_japanese_label", label.item())
                 else:
                     add_to_dict(merged_dataset_dict[id], "standard_label", label.item())
                 add_to_dict(merged_dataset_dict[id], "split", split)
@@ -518,10 +474,10 @@ def create_merged_json(save=False) -> None:
 
 
 if __name__ == "__main__":
+
+    create_merged_json(True)
     dataset_en, dataloader_en = get_dataset_and_dataloader("en", "train")
-    dataset_jp, dataloader_jp = get_dataset_and_dataloader(
-        "jp", "train", force_original_labels=True
-    )
+    dataset_jp, dataloader_jp = get_dataset_and_dataloader("jp", "train", force_original_labels=True)
 
     diffs_in_standard = 0
     diffs_in_control = 0

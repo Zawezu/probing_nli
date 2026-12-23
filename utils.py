@@ -1,4 +1,7 @@
 from itertools import permutations, combinations
+import os
+from pathlib import Path
+import tempfile
 from typing import LiteralString
 
 # SICK constants
@@ -206,9 +209,31 @@ def get_number_of_layers_from_file(model_name) -> int:
         return int(file.readline())
 
 
-def get_n_layers_txt_filepath(model_name) -> str:
-    """Return the path to the text file that caches the model's layer count."""
-    return f"{ACTIVATIONS_FOLDER}/{model_name}/n_layers.txt"
+def get_n_layers_txt_filepath(model_name: str, n_layers: int | None = None) -> str:
+    """Return the path to the text file that caches the model's layer count.
+
+    If `n_layers` is provided and the file does not exist yet, write it atomically
+    via a temp file and `os.replace` so parallel jobs for the same model cannot
+    truncate or partially overwrite the file.
+    """
+    filepath = f"{ACTIVATIONS_FOLDER}/{model_name}/n_layers.txt"
+    if n_layers is not None:
+        path_obj = Path(filepath)
+        if not path_obj.exists():
+            path_obj.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path: str | None = None
+            try:
+                with tempfile.NamedTemporaryFile(
+                    mode="w", dir=path_obj.parent, prefix=".n_layers_", delete=False
+                ) as tmp_file:
+                    tmp_file.write(str(n_layers))
+                    tmp_path = tmp_file.name
+                os.replace(tmp_path, path_obj)
+            except BaseException:
+                if tmp_path is not None and os.path.exists(tmp_path):
+                    os.unlink(tmp_path)
+                raise
+    return filepath
 
 
 def get_language_merged_string(language_pair: tuple[str, str]) -> str:

@@ -143,9 +143,7 @@ class ExperimentResult:
                 # 3x3 matrix: [0, 1, 2] for experiments 1 and 2
                 label_values: list[int] = [0, 1, 2]
             else:
-                raise ValueError(
-                    f"Unexpected confusion matrix shape: {cm.shape}. Expected 3x3 or 4x4."
-                )
+                raise ValueError(f"Unexpected confusion matrix shape: {cm.shape}. Expected 3x3 or 4x4.")
 
             # Accuracy: sum of diagonal / sum of all elements
             total_sum = np.sum(cm)
@@ -167,17 +165,13 @@ class ExperimentResult:
                 # Recall (sensitivity/true positive rate): TP / (TP + FN)
                 # TP is diagonal, FN is rest of row
                 row_sum = np.sum(cm[class_idx, :])
-                recall: float = float(
-                    cm[class_idx, class_idx] / row_sum if row_sum > 0 else 0.0
-                )
+                recall: float = float(cm[class_idx, class_idx] / row_sum if row_sum > 0 else 0.0)
                 per_class_recall[class_id] = recall
 
                 # Precision: TP / (TP + FP)
                 # TP is diagonal, FP is rest of column
                 col_sum = np.sum(cm[:, class_idx])
-                precision: float = float(
-                    cm[class_idx, class_idx] / col_sum if col_sum > 0 else 0.0
-                )
+                precision: float = float(cm[class_idx, class_idx] / col_sum if col_sum > 0 else 0.0)
                 per_class_precision[class_id] = precision
 
                 # F1 score: 2 * (precision * recall) / (precision + recall)
@@ -193,12 +187,8 @@ class ExperimentResult:
                     supported_class_ids.append(class_id)
 
             # Store per-class metrics
-            self.append_metric(
-                split, f"per_class_precision{metric_suffix}", per_class_precision
-            )
-            self.append_metric(
-                split, f"per_class_recall{metric_suffix}", per_class_recall
-            )
+            self.append_metric(split, f"per_class_precision{metric_suffix}", per_class_precision)
+            self.append_metric(split, f"per_class_recall{metric_suffix}", per_class_recall)
             self.append_metric(split, f"per_class_f1{metric_suffix}", per_class_f1)
 
             # Overall metrics (macro average over supported classes only)
@@ -237,12 +227,10 @@ class ExperimentResult:
         ), "control_exp_result must contain the results using some control task"
 
         # Helper function to get the marginal value for a particular metric
-        def get_marginal_value(
-            metric: str, layer_num: int, cls: None | str = None
-        ) -> float:
-            marginal_value: float = self.get_metric(
+        def get_marginal_value(metric: str, layer_num: int, cls: None | str = None) -> float:
+            marginal_value: float = self.get_metric(split, metric, layer_num, cls) - control_exp_result.get_metric(
                 split, metric, layer_num, cls
-            ) - control_exp_result.get_metric(split, metric, layer_num, cls)  # type: ignore
+            )  # type: ignore
             return marginal_value
 
         for split in self.splits:
@@ -270,33 +258,21 @@ class ExperimentResult:
                 for class_idx in range(num_classes):
                     class_id = str(class_idx)
                     # Recall
-                    marginal_recall: float = get_marginal_value(
-                        "per_class_recall", layer_num, class_id
-                    )
+                    marginal_recall: float = get_marginal_value("per_class_recall", layer_num, class_id)
                     marginal_per_class_recall[class_id] = marginal_recall
 
                     # Precision
-                    marginal_precision: float = get_marginal_value(
-                        "per_class_precision", layer_num, class_id
-                    )
+                    marginal_precision: float = get_marginal_value("per_class_precision", layer_num, class_id)
                     marginal_per_class_precision[class_id] = marginal_precision
 
                     # F1 score
-                    marginal_f1: float = get_marginal_value(
-                        "per_class_f1", layer_num, class_id
-                    )
+                    marginal_f1: float = get_marginal_value("per_class_f1", layer_num, class_id)
                     marginal_per_class_f1[class_id] = marginal_f1
 
                 # Store per-class metrics
-                self.append_metric(
-                    split, "marginal_per_class_precision", marginal_per_class_precision
-                )
-                self.append_metric(
-                    split, "marginal_per_class_recall", marginal_per_class_recall
-                )
-                self.append_metric(
-                    split, "marginal_per_class_f1", marginal_per_class_f1
-                )
+                self.append_metric(split, "marginal_per_class_precision", marginal_per_class_precision)
+                self.append_metric(split, "marginal_per_class_recall", marginal_per_class_recall)
+                self.append_metric(split, "marginal_per_class_f1", marginal_per_class_f1)
 
                 # Overall metrics (macro average)
                 self.append_metric(
@@ -336,14 +312,8 @@ class ExperimentResult:
         idxs_per_cm_cell: defaultdict[str, set[int]] = defaultdict(set)
 
         for idx in range(len(real_labels)):
-            real_label: int = (
-                int(real_labels[idx].item())
-                if isinstance(real_labels, Tensor)
-                else real_labels[idx]
-            )
-            pred_label: int = (
-                int(preds[idx].item()) if isinstance(preds, Tensor) else preds[idx]
-            )
+            real_label: int = int(real_labels[idx].item()) if isinstance(real_labels, Tensor) else real_labels[idx]
+            pred_label: int = int(preds[idx].item()) if isinstance(preds, Tensor) else preds[idx]
 
             key: str = f"real:{real_label},pred:{pred_label}"
             idxs_per_cm_cell[key].add(idx)
@@ -394,9 +364,7 @@ class ExperimentResult:
                     idxs_for_this_cell_prev_layer: set[int] = (
                         idxs_prev_layer[key] if key in idxs_prev_layer.keys() else set()
                     )
-                    common_idxs: set = idxs_for_this_cell.intersection(
-                        idxs_for_this_cell_prev_layer
-                    )
+                    common_idxs: set = idxs_for_this_cell.intersection(idxs_for_this_cell_prev_layer)
                     overlapping_idxs[key] = common_idxs
                     overlapping_idx_amounts[key] = len(common_idxs)
 
@@ -421,9 +389,7 @@ class ExperimentResult:
         Returns:
             The path to the saved file.
         """
-        save_dir = Path(
-            f"{EXPERIMENT_RESULTS_FOLDER}/experiment_{self.experiment_number}"
-        )
+        save_dir = Path(f"{EXPERIMENT_RESULTS_FOLDER}/experiment_{self.experiment_number}")
         save_dir.mkdir(parents=True, exist_ok=True)
 
         filepath: Path = save_dir / self.get_filename(
@@ -441,9 +407,7 @@ class ExperimentResult:
 
     def get_name(self) -> str:
         """Return a space-separated string of the key experiment identifiers."""
-        return (
-            f"{self.language} {self.probing_task} {self.probe_type} {self.model_name}"
-        )
+        return f"{self.language} {self.probing_task} {self.probe_type} {self.model_name}"
 
     def get_num_layers(self) -> int:
         """Return the number of layers by checking the length of the stored accuracy list."""
@@ -526,13 +490,9 @@ def save_to_csv(
     if not pkl_files:
         raise FileNotFoundError(f"No .pkl files found in folder: {folder}")
 
-    filtered_files = (
-        [p for p in pkl_files if probe_type in p.name] if probe_type else pkl_files
-    )
+    filtered_files = [p for p in pkl_files if probe_type in p.name] if probe_type else pkl_files
     if probe_type and not filtered_files:
-        raise FileNotFoundError(
-            f"No .pkl files with probe_type '{probe_type}' found in folder: {folder}"
-        )
+        raise FileNotFoundError(f"No .pkl files with probe_type '{probe_type}' found in folder: {folder}")
 
     columns: dict[str, pd.Series] = {}
     for pkl_path in filtered_files:
@@ -556,9 +516,7 @@ def save_to_csv(
         columns[column_name] = pd.Series(list(values), name=column_name)
 
     if not columns:
-        raise ValueError(
-            f"No metric values found for split='{split}', metric='{metric}' in folder: {folder}"
-        )
+        raise ValueError(f"No metric values found for split='{split}', metric='{metric}' in folder: {folder}")
 
     df = pd.DataFrame(columns)
     csv_name = f"{split}_{metric}"
@@ -642,9 +600,7 @@ def show_plots(
             for p in LABEL_MAP.values():
                 class_id: str = f"real:{r},pred:{p}"
                 class_ids.append(class_id)
-                extended_class_names[class_id] = (
-                    f"real:{REVERSE_LABEL_MAP[r]},pred:{REVERSE_LABEL_MAP[p]}"
-                )
+                extended_class_names[class_id] = f"real:{REVERSE_LABEL_MAP[r]},pred:{REVERSE_LABEL_MAP[p]}"
     elif "per_class" in metric:
         class_ids = [str(label) for label in LABEL_MAP.values()]
     else:
@@ -664,15 +620,11 @@ def show_plots(
 
     for char in separate_chars_within_plot:
         if char not in all_valid_characteristics:
-            raise ValueError(
-                f"Invalid characteristic: {char}. Must be one of {sorted(all_valid_characteristics)}"
-            )
+            raise ValueError(f"Invalid characteristic: {char}. Must be one of {sorted(all_valid_characteristics)}")
 
     # At most one language-related characteristic is allowed at a time
     language_chars_in_separate = [
-        c
-        for c in separate_chars_within_plot
-        if c in {"language", "language_a", "language_b"}
+        c for c in separate_chars_within_plot if c in {"language", "language_a", "language_b"}
     ]
     if len(language_chars_in_separate) > 1:
         raise ValueError(
@@ -681,9 +633,7 @@ def show_plots(
         )
 
     # When language_a or language_b is used, language pairs are split into components
-    use_language_split: bool = any(
-        c in separate_chars_within_plot for c in ("language_a", "language_b")
-    )
+    use_language_split: bool = any(c in separate_chars_within_plot for c in ("language_a", "language_b"))
 
     if use_language_split:
         valid_characteristics: list[str] = [
@@ -705,9 +655,7 @@ def show_plots(
             "extra_iter_num",
         ]
 
-    separate_chars_outside_plot: list[str] = [
-        c for c in valid_characteristics if c not in separate_chars_within_plot
-    ]
+    separate_chars_outside_plot: list[str] = [c for c in valid_characteristics if c not in separate_chars_within_plot]
 
     # Generate all combinations of all characteristics
     all_combinations: list[dict[str, Any]] = []
@@ -885,12 +833,8 @@ def _compute_legend_label(
     "es→en") so that plot_metrics_by_group and plot_metrics_by_group_as_bars generate
     identical legend texts. Language parts are expected to already be in short form.
     """
-    cl_idx = next(
-        (j for j, p in enumerate(legend_parts) if _CROSS_LINGUAL_RE.fullmatch(p)), None
-    )
-    tz_idx = next(
-        (j for j, p in enumerate(legend_parts) if _TEST_Z_RE.fullmatch(p)), None
-    )
+    cl_idx = next((j for j, p in enumerate(legend_parts) if _CROSS_LINGUAL_RE.fullmatch(p)), None)
+    tz_idx = next((j for j, p in enumerate(legend_parts) if _TEST_Z_RE.fullmatch(p)), None)
     legend_label = " ".join(legend_parts)
 
     if cl_idx is not None and tz_idx is not None:
@@ -908,9 +852,7 @@ def _compute_legend_label(
         legend_label = f"{X}→{Y}"
 
     if is_test_a_base:
-        legend_label = get_short_version_of_language_string(
-            display_language.split("→")[0]
-        )
+        legend_label = get_short_version_of_language_string(display_language.split("→")[0])
 
     return legend_label
 
@@ -1000,14 +942,8 @@ def plot_metrics_by_group(
     """
     num_plots: int = len(plots_to_make)
 
-    if (
-        subplot_titles is not None
-        and subplot_titles
-        and len(subplot_titles) != num_plots
-    ):
-        print(
-            f"Warning: subplot_titles has {len(subplot_titles)} entries but there are {num_plots} subplots."
-        )
+    if subplot_titles is not None and subplot_titles and len(subplot_titles) != num_plots:
+        print(f"Warning: subplot_titles has {len(subplot_titles)} entries but there are {num_plots} subplots.")
 
     # Calculate grid shape to approximate a square, but place exactly 3 plots
     # in a single row.
@@ -1043,9 +979,7 @@ def plot_metrics_by_group(
                         split, metric, layer_num=None, cls=class_id
                     )
                 else:
-                    results_for_determining_axis = exp_result.get_metric(
-                        split, metric, layer_num=None, cls=None
-                    )
+                    results_for_determining_axis = exp_result.get_metric(split, metric, layer_num=None, cls=None)
 
                 all_values.extend(results_for_determining_axis)
                 # if isinstance(results_for_determining_axis[0], float):
@@ -1088,9 +1022,7 @@ def plot_metrics_by_group(
             exp_result: ExperimentResult = line_request["exp_result"]
             split: str = line_request["split"]
             class_name: str = line_request["class_name"]
-            display_language: str = line_request.get(
-                "language_key", exp_result.language
-            )
+            display_language: str = line_request.get("language_key", exp_result.language)
             display_languages.append(display_language)
             attrs: dict[str, str] = {
                 "language": get_verbose_version_of_language_string(display_language),
@@ -1107,20 +1039,14 @@ def plot_metrics_by_group(
             for key in attrs.keys():
                 attrs[key] = str(attrs[key]).replace("_", " ")
             attrs_per_line.append(attrs)
-            short_lang_per_line.append(
-                get_short_version_of_language_string(display_language).replace("_", " ")
-            )
+            short_lang_per_line.append(get_short_version_of_language_string(display_language).replace("_", " "))
 
         # Determine which attributes are common and which vary across all lines
         common_attrs: dict[str, str] = {}
         varying_attrs: set[str] = set()
 
         for attr_key in attribute_sequence:
-            if not (
-                attr_key == "label"
-                and "per_class" not in metric
-                and "overlapping_idx_amounts" not in metric
-            ):
+            if not (attr_key == "label" and "per_class" not in metric and "overlapping_idx_amounts" not in metric):
                 values: list[str] = [attrs[attr_key] for attrs in attrs_per_line]
                 if len(set(values)) == 1:
                     # This attribute is common across all lines
@@ -1132,17 +1058,15 @@ def plot_metrics_by_group(
         # print(f"Common attributes={common_attrs}")
         # print(f"Varying attributes={varying_attrs}")
         # Generate title: "[common aspects] for different [varying aspect names]"
-        common_parts: list[str] = [
-            common_attrs[key] for key in attribute_sequence if key in common_attrs
-        ]
+        common_parts: list[str] = [common_attrs[key] for key in attribute_sequence if key in common_attrs]
         different_parts: list[str] = [
-            str(key).replace("_", " ") + "s"
-            for key in attribute_sequence
-            if key in varying_attrs
+            str(key).replace("_", " ") + "s" for key in attribute_sequence if key in varying_attrs
         ]
 
         if different_parts:
-            title: str = f"Results of {', '.join(common_parts)} for different {', '.join(different_parts)} over the {xlabel.lower()}s"
+            title: str = (
+                f"Results of {', '.join(common_parts)} for different {', '.join(different_parts)} over the {xlabel.lower()}s"
+            )
         else:
             title = f"Results of {', '.join(common_parts)} over the {xlabel}s"
 
@@ -1173,9 +1097,7 @@ def plot_metrics_by_group(
                 seen_test_a_base = True
             class_id: str = line_request["class_id"]
             class_name: str = line_request["class_name"]
-            display_language: str = line_request.get(
-                "language_key", exp_result.language
-            )
+            display_language: str = line_request.get("language_key", exp_result.language)
             results: list[float | dict[str, float]] = exp_result.metrics[split][metric]
             layers: list[int] = list(range(len(results)))
 
@@ -1259,9 +1181,7 @@ def plot_metrics_by_group(
         for i, line_data in enumerate(lines_to_plot):
             raw_lang: str = line_data["language"]
             lang_parts = raw_lang.split("→")
-            lang_key: str = (
-                lang_parts[0] if line_data["is_test_a_base"] else lang_parts[-1]
-            )
+            lang_key: str = lang_parts[0] if line_data["is_test_a_base"] else lang_parts[-1]
             lang_count: int = lang_color_counts[lang_key]
             lang_color_counts[lang_key] += 1
 
@@ -1317,14 +1237,10 @@ def plot_metrics_by_group(
                     label="baseline",
                 )
             else:
-                for i, (line_data, baseline) in enumerate(
-                    zip(lines_to_plot, baseline_values)
-                ):
+                for i, (line_data, baseline) in enumerate(zip(lines_to_plot, baseline_values)):
                     colour = line_data["colour"]
                     label = f"majority baseline {line_data['legend_label']}".strip()
-                    ax.axhline(
-                        y=baseline, linestyle="--", alpha=0.7, color=colour, label=label
-                    )
+                    ax.axhline(y=baseline, linestyle="--", alpha=0.7, color=colour, label=label)
         elif horizontal_line != "" and horizontal_line != "control_average":
             ax.axhline(y=float(horizontal_line), linestyle="--", alpha=0.7)
 
@@ -1481,9 +1397,7 @@ def plot_metrics_by_group_as_bars(
             seen_test_a_base = False
             for line_request in group:
                 exp_result = line_request["exp_result"]
-                is_test_a_base = (
-                    line_request["split"] == "test_a" and exp_result.extra_iter_num == 0
-                )
+                is_test_a_base = line_request["split"] == "test_a" and exp_result.extra_iter_num == 0
                 if is_test_a_base:
                     if seen_test_a_base:
                         continue
@@ -1503,9 +1417,7 @@ def plot_metrics_by_group_as_bars(
         display_languages: list[str] = []
         for line_request in group_of_line_requests:
             exp_result: ExperimentResult = line_request["exp_result"]
-            display_language: str = line_request.get(
-                "language_key", exp_result.language
-            )
+            display_language: str = line_request.get("language_key", exp_result.language)
             display_languages.append(display_language)
             raw_attrs: dict[str, str] = {
                 "language": get_verbose_version_of_language_string(display_language),
@@ -1517,22 +1429,14 @@ def plot_metrics_by_group_as_bars(
                 "metric": metric,
                 "label": line_request["class_name"],
             }
-            attrs_per_line.append(
-                {k: v.replace("_", " ") for k, v in raw_attrs.items()}
-            )
-            short_lang_per_line.append(
-                get_short_version_of_language_string(display_language).replace("_", " ")
-            )
+            attrs_per_line.append({k: v.replace("_", " ") for k, v in raw_attrs.items()})
+            short_lang_per_line.append(get_short_version_of_language_string(display_language).replace("_", " "))
 
         # Determine which attributes are common vs. varying across all lines
         common_attrs: dict[str, str] = {}
         varying_attrs: set[str] = set()
         for attr_key in attribute_sequence:
-            if (
-                attr_key == "label"
-                and "per_class" not in metric
-                and "overlapping_idx_amounts" not in metric
-            ):
+            if attr_key == "label" and "per_class" not in metric and "overlapping_idx_amounts" not in metric:
                 continue
             values_for_attr = [a[attr_key] for a in attrs_per_line]
             if len(set(values_for_attr)) == 1:
@@ -1541,14 +1445,12 @@ def plot_metrics_by_group_as_bars(
                 varying_attrs.add(attr_key)
 
         # Title
-        common_parts = [
-            common_attrs[k] for k in attribute_sequence if k in common_attrs
-        ]
-        different_parts = [
-            k.replace("_", " ") + "s" for k in attribute_sequence if k in varying_attrs
-        ]
+        common_parts = [common_attrs[k] for k in attribute_sequence if k in common_attrs]
+        different_parts = [k.replace("_", " ") + "s" for k in attribute_sequence if k in varying_attrs]
         if different_parts:
-            title = f"Results of {', '.join(common_parts)} for different {', '.join(different_parts)} over layer groups"
+            title = (
+                f"Results of {', '.join(common_parts)} for different {', '.join(different_parts)} over layer groups"
+            )
         else:
             title = f"Results of {', '.join(common_parts)} over layer groups"
 
@@ -1692,13 +1594,9 @@ def plot_metrics_by_group_as_bars(
         # Horizontal reference lines
         if horizontal_line == "baseline_f1":
             if "f1" not in metric:
-                print(
-                    f"Warning: horizontal_line='baseline_f1' specified but metric is '{metric}'."
-                )
+                print(f"Warning: horizontal_line='baseline_f1' specified but metric is '{metric}'.")
             baseline_values = [
-                calculate_majority_class_baseline_f1(
-                    probing_task=b["probing_task"], language="en"
-                )
+                calculate_majority_class_baseline_f1(probing_task=b["probing_task"], language="en")
                 for b in bars_to_plot
             ]
             if max(baseline_values) - min(baseline_values) <= 0.05:
@@ -1768,9 +1666,7 @@ def plot_metrics_by_group_as_bars(
     if save:
         save_dir = Path(PLOTS_FOLDER)
         save_dir.mkdir(parents=True, exist_ok=True)
-        filepath = save_dir / (
-            filename if filename.endswith(".png") else f"{filename}.png"
-        )
+        filepath = save_dir / (filename if filename.endswith(".png") else f"{filename}.png")
         # bbox_inches="tight" ensures the below-bar labels are not clipped.
         fig.savefig(filepath, bbox_inches="tight")  # type: ignore
         print(f"Plot saved to {filepath}")
@@ -1836,7 +1732,9 @@ def plot_confusion_matrix(
     fig, ax = plt.subplots(figsize=figsize)
 
     # Create title
-    title: str = f"Confusion matrix for {exp_result.probe_type} probe in layer {layer_num} of {exp_result.model_name} trained with {LANGUAGE_FULL_NAME_MAP[exp_result.language]} activations of the {split} dataset and {exp_result.probing_task} labels"
+    title: str = (
+        f"Confusion matrix for {exp_result.probe_type} probe in layer {layer_num} of {exp_result.model_name} trained with {LANGUAGE_FULL_NAME_MAP[exp_result.language]} activations of the {split} dataset and {exp_result.probing_task} labels"
+    )
 
     # Plot heatmap
     sns.heatmap(

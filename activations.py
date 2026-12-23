@@ -33,9 +33,7 @@ device: t.device = t.device("cuda" if t.cuda.is_available() else "cpu")
 # cache may exhaust memory; set MERGED_ACTIVATION_CACHE_SIZE to the number of tensors
 # to keep (e.g. 2 * num_layers to span a full control+standard pass for one language).
 _MERGED_ACTIVATION_CACHE: "OrderedDict[str, Tensor]" = OrderedDict()
-_MERGED_ACTIVATION_CACHE_SIZE: int = int(
-    os.environ.get("MERGED_ACTIVATION_CACHE_SIZE", "0")
-)
+_MERGED_ACTIVATION_CACHE_SIZE: int = int(os.environ.get("MERGED_ACTIVATION_CACHE_SIZE", "0"))
 
 
 def _load_merged_activation_tensor(merged_filepath: str) -> Tensor:
@@ -107,16 +105,47 @@ class ActivationRecorder:
         def hook(model, input, output) -> None:
             # We only record the activations if the dictionary does not have an entry for them
             # This ensures that the only activations recorded are those for the first forward pass
-            if name not in self.activations.keys():
+            if name not in self.activations:
                 # 'output' is a tuple for some models; we want the first element (the tensor)
-                if isinstance(output, tuple):
-                    self.activations[name] = output[0].detach()
-                else:
-                    self.activations[name] = output.detach()
+                hidden = output[0] if isinstance(output, tuple) else output
+                # .clone() is essential: slicing returns a view, which would keep the full
+                # [batch, seq_len, hidden_dim] tensor alive in memory until cleared.
+                self.activations[name] = hidden[:, -1, :].detach().clone()
             # else:
             #     print("Activations already recorded")
 
         return hook
+
+    def _get_eos_token_ids(self) -> list[int]:
+        """Collect EOS and chat turn-end token IDs for early stopping in generate()."""
+        assert self.tokenizer is not None and self.hf_model is not None
+
+        eos_token_ids: list[int] = []
+
+        def _add(token_id: int | None) -> None:
+            if (
+                isinstance(token_id, int)
+                and token_id >= 0
+                and token_id not in eos_token_ids
+            ):
+                eos_token_ids.append(token_id)
+
+        gen_eos = getattr(self.hf_model.generation_config, "eos_token_id", None)
+        if isinstance(gen_eos, int):
+            _add(gen_eos)
+        elif gen_eos is not None:
+            for tid in gen_eos:
+                _add(tid)
+
+        _add(self.tokenizer.eos_token_id)
+
+        unk_id = self.tokenizer.unk_token_id
+        for turn_end in ("<|im_end|>", "<|END_OF_TURN_TOKEN|>"):
+            tid = self.tokenizer.convert_tokens_to_ids(turn_end)
+            if isinstance(tid, int) and tid != unk_id:
+                _add(tid)
+
+        return eos_token_ids
 
     def _save_batch(
         self,
@@ -124,24 +153,29 @@ class ActivationRecorder:
         language: str,
         split: str,
         batch_id: int,
+        sample_indices: list[int] | None = None,
+        ensure_dir: bool = True,
     ) -> None:
         """write a single batch of activations for every layer."""
-        for layer_num, acts in acts_by_layer.items():
-            data_to_save: dict[str, t.Tensor | dict[str, int | str]] = {
-                "activations": acts,
-                "metadata": {
-                    "layer": layer_num,
-                    "model": self.model_name,
-                    "batch_id": batch_id,
-                },
-            }
-            save_path: str = get_activations_filepath(
-                self.model_name, language, split, layer_num, batch_id
+        if ensure_dir and acts_by_layer:
+            Path(get_activations_filepath(self.model_name, language, split, None, None)).mkdir(
+                parents=True, exist_ok=True
             )
 
-            # If the folder doesn't exist, create it
-            path_obj = Path(save_path)
-            path_obj.parent.mkdir(parents=True, exist_ok=True)
+        for layer_num, acts in acts_by_layer.items():
+            metadata: dict[str, int | str | list[int]] = {
+                "layer": layer_num,
+                "model": self.model_name,
+                "batch_id": batch_id,
+            }
+            if sample_indices is not None:
+                metadata["sample_indices"] = sample_indices
+
+            data_to_save: dict[str, t.Tensor | dict[str, int | str | list[int]]] = {
+                "activations": acts,
+                "metadata": metadata,
+            }
+            save_path: str = get_activations_filepath(self.model_name, language, split, layer_num, batch_id)
 
             t.save(data_to_save, save_path)
             # print(
@@ -160,36 +194,50 @@ class ActivationRecorder:
         language: str,
         split: str,
         batch_id: int,
+        sample_indices: list[int] | None = None,
+        ensure_dir: bool = True,
     ) -> None:
         """Serialize one batch of model responses to a JSON file.
 
         Each record contains the full message list, the decoded response string,
-        and the original SICK pair ID so responses can be re-aligned later.
+        the original SICK pair ID, and optionally the dataset index so responses
+        can be re-aligned later.
         """
         assert (
             len(messages_batch) == len(responses) == len(original_ids)
         ), "Cannot save batch responses. The lengths of the lists do not match."
-
-        responses_filepath = get_responses_filepath(
-            self.model_name, language, split, batch_id
-        )
-
-        path_obj = Path(responses_filepath)
-        path_obj.parent.mkdir(parents=True, exist_ok=True)
-
-        records = [
-            {"message": messages, "response": response, "original_id": original_id}
-            for messages, response, original_id in zip(
-                messages_batch, responses, original_ids
+        if sample_indices is not None:
+            assert len(sample_indices) == len(original_ids), (
+                "Cannot save batch responses. sample_indices length does not match."
             )
-        ]
+
+        responses_filepath = get_responses_filepath(self.model_name, language, split, batch_id)
+
+        if ensure_dir:
+            Path(responses_filepath).parent.mkdir(parents=True, exist_ok=True)
+
+        if sample_indices is not None:
+            records = [
+                {
+                    "message": messages,
+                    "response": response,
+                    "original_id": original_id,
+                    "sample_index": sample_index,
+                }
+                for messages, response, original_id, sample_index in zip(
+                    messages_batch, responses, original_ids, sample_indices
+                )
+            ]
+        else:
+            records = [
+                {"message": messages, "response": response, "original_id": original_id}
+                for messages, response, original_id in zip(messages_batch, responses, original_ids)
+            ]
 
         with open(responses_filepath, "w", encoding="utf-8") as f:
-            json.dump(records, f, ensure_ascii=False, indent=2)
+            json.dump(records, f, ensure_ascii=False)
 
-        print(
-            f"Saved {len(records)} responses for batch {batch_id} to {responses_filepath}"
-        )
+        print(f"Saved {len(records)} responses for batch {batch_id} to {responses_filepath}")
 
     def generate_activations(
         self,
@@ -200,6 +248,8 @@ class ActivationRecorder:
         batch_size: int = 128,
         start_from_batch: int = 0,
         end_at_batch: int | None = None,
+        save_executor: ThreadPoolExecutor | None = None,
+        register_hooks: bool = True,
     ) -> None:
         """
         Run the model on the SICK dataset and record per-layer activations (last token).
@@ -214,9 +264,13 @@ class ActivationRecorder:
             save_to_disk: If True, persist activations and responses to disk.
             amount_of_batches_to_generate: Cap on batches produced after `start_from_batch`;
                 None means no cap.
-            batch_size: Number of samples per batch fed to the DataLoader.
+            batch_size: Number of samples per batch fed to the model.
             start_from_batch: Skip batches before this index, allowing crash recovery.
             end_at_batch: Stop before this batch index (exclusive); None means run to the end.
+            save_executor: Optional shared ThreadPoolExecutor managed by the caller
+                (e.g. `generate_all_activations`). If None, a local executor is created.
+            register_hooks: If True, register and remove forward hooks around this call.
+                Set to False when the caller manages shared hooks across splits.
         """
         if self.tokenizer is None or self.hf_model is None:
             print(
@@ -227,22 +281,61 @@ class ActivationRecorder:
         assert self.tokenizer is not None and self.hf_model is not None
 
         dataset: SICKMergedDataset = SICKMergedDataset(language, split)
-        dataloader = DataLoader(dataset, batch_size, shuffle=False)
+
+        # Ensure padding works consistently when batch-padding pre-tokenized sequences.
+        if self.tokenizer.pad_token_id is None:
+            self.tokenizer.pad_token_id = self.tokenizer.eos_token_id
+
+        # Pre-tokenize the whole split once on CPU (exact lengths, no template rendering
+        # in the GPU loop).
+        sentence_a_all = [pair[0] for pair in dataset.sentence_pairs]
+        sentence_b_all = [pair[1] for pair in dataset.sentence_pairs]
+        all_messages = self.generate_messages_batch((sentence_a_all, sentence_b_all), language)
+        all_original_ids = dataset.original_ids
+
+        if all_messages:
+            all_input_ids: list[list[int]] = self.tokenizer.apply_chat_template(
+                all_messages,
+                add_generation_prompt=True,
+                tokenize=True,
+                padding=False,
+                return_dict=True,
+            )["input_ids"]
+        else:
+            all_input_ids = []
+
+        # Sort deterministically by exact token length to minimize padding waste.
+        # Original indices are stored in batch metadata and un-permuted on merge.
+        ordered_indices: list[int] = sorted(
+            range(len(all_input_ids)),
+            key=lambda i: (len(all_input_ids[i]), i),
+        )
+        batches: list[list[int]] = [
+            ordered_indices[start : start + batch_size]
+            for start in range(0, len(ordered_indices), batch_size)
+        ]
+
+        eos_token_ids = self._get_eos_token_ids()
+        generate_eos_arg: int | list[int] | None = (
+            eos_token_ids[0]
+            if len(eos_token_ids) == 1
+            else (eos_token_ids if eos_token_ids else None)
+        )
 
         n_layers: int = len(self.hf_model.model.layers)
 
-        # register hooks
         hook_handles = []
-        for layer_num in range(n_layers):
-            handle = self.hf_model.model.layers[layer_num].register_forward_hook(
-                self.get_activation(f"layer_{layer_num}")
-            )
-            hook_handles.append(handle)
+        if register_hooks:
+            for layer_num in range(n_layers):
+                handle = self.hf_model.model.layers[layer_num].register_forward_hook(
+                    self.get_activation(f"layer_{layer_num}")
+                )
+                hook_handles.append(handle)
 
         batch_id: int = start_from_batch
 
-        len_dataloader: int = len(dataloader)
-        print(len(dataloader))
+        num_batches: int = len(batches)
+        print(num_batches)
 
         # Olmo needs more tokens to produce Japanese responses (although it still does very poorly with 16)
         if self.model_name == "olmo_model" and language == "jp":
@@ -251,115 +344,135 @@ class ActivationRecorder:
         else:
             max_new_tokens = 4
 
-        save_executor = ThreadPoolExecutor(max_workers=2)
+        if save_to_disk:
+            # Create output directories once per split instead of per layer/batch.
+            Path(get_activations_filepath(self.model_name, language, split, None, None)).mkdir(
+                parents=True, exist_ok=True
+            )
+            Path(get_responses_filepath(self.model_name, language, split, 0)).parent.mkdir(
+                parents=True, exist_ok=True
+            )
+
+        owns_executor = save_to_disk and save_executor is None
+        active_executor = ThreadPoolExecutor(max_workers=2) if owns_executor else save_executor
         try:
-            for batch_num, (
-                sentence_tuple_batch,
-                _,
-                original_ids,
-            ) in tqdm(
-                enumerate(dataloader),
+            for batch_num, batch_indices in tqdm(
+                enumerate(batches),
                 desc="Extracting all layers per batch",
-                total=len_dataloader,
+                total=num_batches,
             ):
                 if batch_num < start_from_batch:  # skip until we reach the resume point
                     continue
                 if end_at_batch is not None and batch_num >= end_at_batch:
                     break
 
-                batch_acts_by_layer: dict[int, t.Tensor] = {}
+                messages_batch = [all_messages[i] for i in batch_indices]
+                batch_input_ids = [all_input_ids[i] for i in batch_indices]
+                batch_original_ids = [all_original_ids[i] for i in batch_indices]
 
-                messages_batch = self.generate_messages_batch(
-                    sentence_tuple_batch, language
-                )
-
-                tokens = self.tokenizer.apply_chat_template(
-                    messages_batch,
-                    add_generation_prompt=True,
-                    return_tensors="pt",
-                    return_dict=True,
+                tokens = self.tokenizer.pad(
+                    {"input_ids": batch_input_ids},
                     padding=True,
+                    pad_to_multiple_of=8,
+                    return_tensors="pt",
                 ).to(device)
 
-                with t.no_grad():
+                with t.inference_mode():
                     generated_ids = self.hf_model.generate(
                         input_ids=tokens.input_ids,
                         attention_mask=tokens.attention_mask,
                         max_new_tokens=max_new_tokens,
                         num_beams=1,
+                        do_sample=False,
+                        eos_token_id=generate_eos_arg,
                         pad_token_id=self.tokenizer.eos_token_id,
                     )
 
-                # Extract activations for all samples in the batch from all layers
-                for layer_num in range(n_layers):
-                    acts: t.Tensor = self.activations[f"layer_{layer_num}"][
-                        :, -1, :
-                    ].cpu()
+                # Stack on GPU and transfer to CPU in a single copy/sync.
+                stacked_cpu = t.stack(
+                    [self.activations[f"layer_{layer_num}"] for layer_num in range(n_layers)],
+                    dim=0,
+                ).cpu()
+                # .clone() gives each layer independent storage so t.save writes only that
+                # layer instead of serializing the entire stacked tensor into every .pt file.
+                batch_acts_by_layer: dict[int, t.Tensor] = {
+                    layer_num: stacked_cpu[layer_num].clone()
+                    for layer_num in range(n_layers)
+                }
 
-                    batch_acts_by_layer[layer_num] = acts
-
-                # Clear GPU memory
+                # Release references to this batch's activations (avoid per-batch empty_cache()
+                # syncs and allocator churn).
                 self.activations.clear()
-                t.cuda.empty_cache()
 
                 input_length = tokens.input_ids.shape[1]
+                decoded_responses = self.tokenizer.batch_decode(
+                    generated_ids[:, input_length:],
+                    skip_special_tokens=True,
+                    clean_up_tokenization_spaces=False,
+                )
                 trimmed_responses = [
-                    self.tokenizer.decode(
-                        ids[input_length:],
-                        skip_special_tokens=True,
-                        clean_up_tokenization_spaces=False,
-                    )
-                    .encode("utf-8", errors="replace")
-                    .decode("utf-8")
-                    for ids in generated_ids
+                    text.encode("utf-8", errors="replace").decode("utf-8")
+                    for text in decoded_responses
                 ]
 
                 # Save batch and reset
                 if save_to_disk:
-                    save_executor.submit(
+                    assert active_executor is not None
+                    active_executor.submit(
                         self._save_batch,
                         batch_acts_by_layer,
                         language,
                         split,
                         batch_id,
+                        batch_indices,
+                        False,
                     )
-                    save_executor.submit(
+                    active_executor.submit(
                         self._save_batch_responses,
                         messages_batch,
                         trimmed_responses,
-                        original_ids.tolist(),
+                        batch_original_ids,
                         language,
                         split,
                         batch_id,
+                        batch_indices,
+                        False,
                     )
                 batch_id += 1
 
-                if (
-                    amount_of_batches_to_generate
-                    and batch_id - start_from_batch >= amount_of_batches_to_generate
-                ):
+                if amount_of_batches_to_generate and batch_id - start_from_batch >= amount_of_batches_to_generate:
                     break
         finally:
+            self.activations.clear()
             for handle in hook_handles:
                 handle.remove()
-            save_executor.shutdown(wait=True)
+            if owns_executor and active_executor is not None:
+                active_executor.shutdown(wait=True)
+
+    # @staticmethod
+    # def get_attn_implementation() -> str:
+    #     """Return "flash_attention_2", raising if the package is not installed.
+
+    #     The flash-attn wheel pinned in pyproject.toml is built for one specific
+    #     Python/torch/CUDA combination. When it does not match this environment uv skips
+    #     it silently, so check for it here rather than letting the model load fail with a
+    #     less specific error.
+    #     """
+    #     if importlib.util.find_spec("flash_attn") is None:
+    #         raise ImportError(
+    #             "flash_attn is not installed, so activations cannot be generated with "
+    #             "flash_attention_2. Check that the wheel pinned in pyproject.toml matches "
+    #             f"this environment (Python {sys.version_info.major}."
+    #             f"{sys.version_info.minor}, torch {t.__version__}), then run `uv sync`."
+    #         )
+    #     return "flash_attention_2"
 
     @staticmethod
     def get_attn_implementation() -> str:
-        """Return "flash_attention_2", raising if the package is not installed.
-
-        The flash-attn wheel pinned in pyproject.toml is built for one specific
-        Python/torch/CUDA combination. When it does not match this environment uv skips
-        it silently, so check for it here rather than letting the model load fail with a
-        less specific error.
-        """
+        """Use flash_attention_2 if installed, otherwise fall back to SDPA."""
         if importlib.util.find_spec("flash_attn") is None:
-            raise ImportError(
-                "flash_attn is not installed, so activations cannot be generated with "
-                "flash_attention_2. Check that the wheel pinned in pyproject.toml matches "
-                f"this environment (Python {sys.version_info.major}."
-                f"{sys.version_info.minor}, torch {t.__version__}), then run `uv sync`."
-            )
+            print("flash_attn not installed, falling back to sdpa attention.")
+            return "sdpa"
         return "flash_attention_2"
 
     def load_model(self) -> None:
@@ -370,9 +483,7 @@ class ActivationRecorder:
         without loading the model again later.
         """
         model_filepath: str = f"{MODELS_FOLDER}/{self.model_name}"
-        self.tokenizer = AutoTokenizer.from_pretrained(
-            model_filepath, local_files_only=True
-        )
+        self.tokenizer = AutoTokenizer.from_pretrained(model_filepath, local_files_only=True)
 
         self.tokenizer.chat_template = CHAT_TEMPLATES[self.model_name]
         self.tokenizer.padding_side = "left"
@@ -382,14 +493,12 @@ class ActivationRecorder:
             local_files_only=True,
             dtype=t.bfloat16,
             attn_implementation=self.get_attn_implementation(),
-        ).to(device)  # type: ignore
+        ).to(
+            device
+        )  # type: ignore
+        self.hf_model.eval()
 
-        n_layers_txt_filepath: str = get_n_layers_txt_filepath(self.model_name)
-        # Create parent directory if it doesn't exist
-        path_obj = Path(n_layers_txt_filepath)
-        path_obj.parent.mkdir(parents=True, exist_ok=True)
-        with open(n_layers_txt_filepath, "w") as file:
-            file.write(str(len(self.hf_model.model.layers)))
+        get_n_layers_txt_filepath(self.model_name, len(self.hf_model.model.layers))
 
     def get_number_of_layers(self) -> int:
         """Return the number of transformer layers in the model.
@@ -401,9 +510,7 @@ class ActivationRecorder:
         if self.hf_model is not None:
             return len(self.hf_model.model.layers)
         else:
-            print(
-                f"Model not loaded. Getting the number of layers from {get_n_layers_txt_filepath(self.model_name)}"
-            )
+            print(f"Model not loaded. Getting the number of layers from {get_n_layers_txt_filepath(self.model_name)}")
             try:
                 return get_number_of_layers_from_file(self.model_name)
             except FileNotFoundError:
@@ -430,9 +537,7 @@ class ActivationRecorder:
                 raise KeyError(f"Language {language} is not supported")
 
     @staticmethod
-    def generate_messages_batch(
-        sentence_tuple_batch, language: str, few_shot: bool = False
-    ) -> list[list[dict]]:
+    def generate_messages_batch(sentence_tuple_batch, language: str, few_shot: bool = False) -> list[list[dict]]:
         """Build a batch of chat-formatted messages for NLI classification.
 
         Args:
@@ -480,36 +585,34 @@ class ActivationRecorder:
         amount_of_batches_to_generate: int | None,
         save_to_disk: bool,
         batch_size: int,
-        special_cases: list[SpecialCase] = [],
+        special_cases: list[SpecialCase] | None = None,
     ) -> None:
         """Generate activations for all requested language/split combinations.
 
-        Iterates over every (language, split) pair and calls `generate_activations`.
-        `special_cases` can override the start/end batch for specific pairs or skip
-        them entirely (when `SpecialCase.start_from_batch` is None).
+        Iterates over every (language, split) pair and calls `generate_activations`,
+        reusing registered hooks and the save ThreadPoolExecutor across splits so
+        disk writes overlap with the next split's forward passes. `special_cases`
+        can override the start/end batch for specific pairs or skip them entirely
+        (when `SpecialCase.start_from_batch` is None).
         """
+        active_special_cases = special_cases or []
+        worklist: list[tuple[str, str, int, int | None]] = []
+
         for language in languages_to_generate:
             for split in splits_to_generate:
-                print(
-                    f"{'-'*20}\nGenerating language {language}, split {split}\n{'-'*20}"
-                )
+                print(f"{'-'*20}\nGenerating language {language}, split {split}\n{'-'*20}")
                 start_from_batch: int = 0
-
                 skip_split = False
                 end_at_batch: int | None = None
+
                 # Handle special cases where we want to start generating from another batch or skip a split.
-                for special_case in special_cases:
-                    if (
-                        special_case.language == language
-                        and special_case.split == split
-                    ):
+                for special_case in active_special_cases:
+                    if special_case.language == language and special_case.split == split:
                         if special_case.start_from_batch is None:
                             skip_split = True
-                            print(
-                                f"Handling special case: {special_case}. Skipping split"
-                            )
+                            print(f"Handling special case: {special_case}. Skipping split")
                         else:
-                            start_from_batch: int = special_case.start_from_batch
+                            start_from_batch = special_case.start_from_batch
                             print(
                                 f"Handling special case: {special_case}. Starting from batch {special_case.start_from_batch}"
                             )
@@ -518,17 +621,49 @@ class ActivationRecorder:
                             print(
                                 f"Handling special case: {special_case}. Ending at batch {special_case.end_at_batch}"
                             )
+                        break
 
                 if not skip_split:
-                    self.generate_activations(
-                        language,
-                        split,
-                        save_to_disk=save_to_disk,
-                        amount_of_batches_to_generate=amount_of_batches_to_generate,
-                        batch_size=batch_size,
-                        start_from_batch=start_from_batch,
-                        end_at_batch=end_at_batch,
-                    )
+                    worklist.append((language, split, start_from_batch, end_at_batch))
+
+        if not worklist:
+            return
+
+        if self.tokenizer is None or self.hf_model is None:
+            print(
+                f"The tokenizer or model were not loaded for the ActivationLoader of {self.model_name}. Loading now."
+            )
+            self.load_model()
+
+        assert self.tokenizer is not None and self.hf_model is not None
+
+        n_layers: int = len(self.hf_model.model.layers)
+        hook_handles = [
+            self.hf_model.model.layers[layer_num].register_forward_hook(
+                self.get_activation(f"layer_{layer_num}")
+            )
+            for layer_num in range(n_layers)
+        ]
+        save_executor = ThreadPoolExecutor(max_workers=2) if save_to_disk else None
+        try:
+            for language, split, start_from_batch, end_at_batch in worklist:
+                self.generate_activations(
+                    language,
+                    split,
+                    save_to_disk=save_to_disk,
+                    amount_of_batches_to_generate=amount_of_batches_to_generate,
+                    batch_size=batch_size,
+                    start_from_batch=start_from_batch,
+                    end_at_batch=end_at_batch,
+                    save_executor=save_executor,
+                    register_hooks=False,
+                )
+        finally:
+            self.activations.clear()
+            for handle in hook_handles:
+                handle.remove()
+            if save_executor is not None:
+                save_executor.shutdown(wait=True)
 
 
 class ActivationDataset(Dataset):
@@ -584,7 +719,9 @@ class ActivationDataset(Dataset):
         original_dataset: SICKMergedDataset = self.original_dataset
 
         # Load merged activation file
-        merged_filepath: str = f"{get_activations_filepath(self.model_name, self.language, self.split, self.layer_num, None)}_merged.pt"
+        merged_filepath: str = (
+            f"{get_activations_filepath(self.model_name, self.language, self.split, self.layer_num, None)}_merged.pt"
+        )
 
         if not Path(merged_filepath).exists():
             raise FileNotFoundError(
@@ -597,9 +734,7 @@ class ActivationDataset(Dataset):
 
         # Get labels for all samples
         num_samples = len(activations)
-        labels: Tensor = t.IntTensor(
-            original_dataset.get_labels(0, num_samples, self.probing_task)
-        )
+        labels: Tensor = t.IntTensor(original_dataset.get_labels(0, num_samples, self.probing_task))
 
         return activations, labels
 
@@ -688,9 +823,7 @@ def delete_activations_file(
     deleted_count = 0
     if layer_num is not None and batch_id is not None:
         # Delete specific file
-        filepath = Path(
-            get_activations_filepath(model_name, language, split, layer_num, batch_id)
-        )
+        filepath = Path(get_activations_filepath(model_name, language, split, layer_num, batch_id))
         delete_individual_file(filepath, ignore_substring, actually_delete)
         deleted_count = 1
     elif layer_num is not None and batch_id is None:
@@ -716,9 +849,7 @@ def delete_activations_file(
         print(f"No files found matching the criteria in {directory}")
 
 
-def merge_activation_batches(
-    model_name: str, language: str, split: str, layer_num: int | str
-) -> str:
+def merge_activation_batches(model_name: str, language: str, split: str, layer_num: int | str) -> str:
     """Concatenate all batch activation files for one layer into a single merged file.
 
     Batch files are discovered via the pattern `layer{layer_num}_batch*.pt` and sorted
@@ -736,23 +867,37 @@ def merge_activation_batches(
 
     # Find all batch files for this layer, sorted numerically by batch number
     pattern: str = f"layer{layer_num}_batch*.pt"
-    batch_files: list[Path] = sorted(
-        directory.glob(pattern), key=lambda p: int(p.stem.split("_batch")[1])
-    )
+    batch_files: list[Path] = sorted(directory.glob(pattern), key=lambda p: int(p.stem.split("_batch")[1]))
 
     if not batch_files:
-        raise FileNotFoundError(
-            f"No batch files found for {model_name}/{language}/{split}/layer{layer_num}"
-        )
+        raise FileNotFoundError(f"No batch files found for {model_name}/{language}/{split}/layer{layer_num}")
 
     # Load and concatenate all activations
     all_activations: list[Tensor] = []
+    all_sample_indices: list[int] = []
+    has_sample_indices = True
     for batch_file in batch_files:
         data = t.load(batch_file)
         all_activations.append(data["activations"])
+        batch_indices = data.get("metadata", {}).get("sample_indices")
+        if batch_indices is None:
+            has_sample_indices = False
+        else:
+            all_sample_indices.extend(batch_indices)
 
     # Concatenate all activations along the batch dimension
-    merged_activations: Tensor = t.cat(all_activations, dim=0)
+    concat_activations: Tensor = t.cat(all_activations, dim=0)
+
+    # Restore original dataset order if length-sorted batch metadata is present
+    if has_sample_indices and len(all_sample_indices) == len(concat_activations):
+        if len(set(all_sample_indices)) != len(all_sample_indices):
+            raise ValueError(
+                f"Duplicate sample_indices found while merging {model_name}/{language}/{split}/layer{layer_num}"
+            )
+        order = t.argsort(t.tensor(all_sample_indices, dtype=t.long))
+        merged_activations: Tensor = concat_activations[order]
+    else:
+        merged_activations = concat_activations
 
     # Save merged file
     merged_filepath: str = f"{get_activations_filepath(model_name, language, split, layer_num, None)}_merged.pt"
@@ -768,9 +913,7 @@ def merge_activation_batches(
     }
 
     t.save(data_to_save, merged_filepath)
-    print(
-        f"Merged {len(batch_files)} batch files for {model_name}, {language}, {split}, layer{layer_num}"
-    )
+    print(f"Merged {len(batch_files)} batch files for {model_name}, {language}, {split}, layer{layer_num}")
     print(f"Merged activations shape: {merged_activations.shape}")
     print(f"Saved to {merged_filepath}")
 
@@ -792,30 +935,26 @@ def merge_response_batches(model_name: str, language: str, split: str) -> str:
         raise FileNotFoundError(f"Directory not found: {directory}")
 
     pattern = "responses_batch*.json"
-    response_files = sorted(
-        directory.glob(pattern), key=lambda p: int(p.stem.split("_batch")[1])
-    )
+    response_files = sorted(directory.glob(pattern), key=lambda p: int(p.stem.split("_batch")[1]))
 
     if not response_files:
-        raise FileNotFoundError(
-            f"No response files found for {model_name}/{language}/{split}"
-        )
+        raise FileNotFoundError(f"No response files found for {model_name}/{language}/{split}")
 
     all_records: list[dict] = []
     for response_file in response_files:
         with open(response_file, "r", encoding="utf-8") as f:
             all_records.extend(json.load(f))
 
-    merged_filepath = (
-        f"./data/responses/{model_name}/{language}/{split}/responses_merged.json"
-    )
+    # Restore original dataset order if length-sorted sample indices were recorded
+    if all_records and all("sample_index" in rec for rec in all_records):
+        all_records.sort(key=lambda rec: rec["sample_index"])
+
+    merged_filepath = f"./data/responses/{model_name}/{language}/{split}/responses_merged.json"
 
     with open(merged_filepath, "w", encoding="utf-8") as f:
-        json.dump(all_records, f, ensure_ascii=False, indent=2)
+        json.dump(all_records, f, ensure_ascii=False)
 
-    print(
-        f"Merged {len(response_files)} response files for {model_name}, {language}, {split}"
-    )
+    print(f"Merged {len(response_files)} response files for {model_name}, {language}, {split}")
     print(f"Total responses: {len(all_records)}")
     print(f"Saved to {merged_filepath}")
 
