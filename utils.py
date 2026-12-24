@@ -180,6 +180,22 @@ CHAT_TEMPLATES = {
     # sees is the NLI system prompt.
     "tiny_aya_global": COHERE_CHAT_TEMPLATE,
     "aya_expanse": COHERE_CHAT_TEMPLATE,
+    # llm-jp-3-7.2b-instruct's bundled template drops role='system' and hardcodes a
+    # generic Japanese Alpaca preamble. Place the system instruction directly at the
+    # top of the first `### 指示:` block (where llm-jp-3 expects task instructions)
+    # without prepending Japanese boilerplate to en/es/nl prompts.
+    "llm_jp_3": (
+        "{{ bos_token }}"
+        "{% set ns = namespace(sys='') %}"
+        "{% for message in messages %}"
+        "{% if message['role'] == 'system' %}{% set ns.sys = message['content'] %}"
+        "{% elif message['role'] == 'user' %}### 指示:\n"
+        "{% if ns.sys %}{{ ns.sys }}\n\n{% set ns.sys = '' %}{% endif %}"
+        "{{ message['content'] }}\n\n"
+        "{% elif message['role'] == 'assistant' %}### 応答:\n{{ message['content'] }}{{ eos_token }}\n\n"
+        "{% endif %}{% endfor %}"
+        "{% if add_generation_prompt %}### 応答:\n{% endif %}"
+    ),
 }
 
 SYSTEM_PROMPTS = {
