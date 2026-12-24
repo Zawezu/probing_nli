@@ -154,11 +154,16 @@ class ResponseDataset(Dataset):
             f"{RESPONSES_FOLDER}/{self.model_name}/{self.language}/{self.split}"
         )
 
-        # Find all json files in this directory, sorted numerically by batch number
-        pattern: str = "*.json"
-        batch_files: list[Path] = sorted(
-            directory.glob(pattern), key=lambda p: int(p.stem.split("_batch")[1])
-        )
+        # Prefer the merged file when present; otherwise load per-batch JSON files
+        # sorted numerically by batch number.
+        merged_file = directory / "responses_merged.json"
+        if merged_file.exists():
+            batch_files: list[Path] = [merged_file]
+        else:
+            batch_files = sorted(
+                directory.glob("responses_batch*.json"),
+                key=lambda p: int(p.stem.split("_batch")[1]),
+            )
 
         self.responses: list[Response] = []
         self.response_counts = {}

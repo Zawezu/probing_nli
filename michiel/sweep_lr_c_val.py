@@ -49,19 +49,14 @@ from utils import (
     CSVS_FOLDER,
     LABEL_MAP,
     LANGUAGES,
-    LANGUAGE_FULL_NAME_MAP,
     MODEL_NAMES,
-    MODEL_THESIS_NAMES,
-    PLOTS_FOLDER,
     get_number_of_layers_from_file,
 )
 
 warnings.filterwarnings("ignore", category=ConvergenceWarning)
 
 DEFAULT_C_VALUES: list[float] = [1e-5, 1e-4, 1e-3, 1e-2, 1e-1, 1.0, 10]
-SELECTED_C: float = 0.01
 DEFAULT_OUTPUT_DIR = str((REPO_ROOT / CSVS_FOLDER / "c_sweep_val").resolve())
-DEFAULT_PLOT_PATH = str((REPO_ROOT / PLOTS_FOLDER / "c_sweep_val.png").resolve())
 
 
 def _merged_activation_path(
@@ -460,124 +455,6 @@ def resolve_layers_for_model(
     return layers
 
 
-def plot_sweep_results(df: pd.DataFrame, plot_path: Path) -> None:
-    """Plot val Standard F1, Control F1, and Selectivity vs. C (overall & per language)."""
-    import matplotlib
-
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-
-    models = list(dict.fromkeys(df["model_name"].tolist()))
-    languages = list(dict.fromkeys(df["language"].tolist()))
-    n_models = len(models)
-
-    fig, axes = plt.subplots(
-        2,
-        n_models,
-        figsize=(6.2 * n_models, 8.2),
-        sharex=True,
-        squeeze=False,
-    )
-
-    for col_idx, model_name in enumerate(models):
-        mdf = df[df["model_name"] == model_name]
-        display_name = MODEL_THESIS_NAMES.get(model_name, model_name).title()
-
-        # Top row: Mean across layers & languages for Standard F1, Control F1, and Selectivity.
-        ax_top = axes[0, col_idx]
-        agg = (
-            mdf.groupby("C")[
-                ["val_f1_standard", "val_f1_control", "val_selectivity_f1"]
-            ]
-            .agg(["mean", "std"])
-            .sort_index()
-        )
-        c_vals = agg.index.to_numpy(dtype=float)
-
-        series_specs = [
-            ("val_f1_standard", "Standard F1 (val)", "#1f77b4", "o"),
-            ("val_f1_control", "Control F1 (val)", "#d62728", "s"),
-            ("val_selectivity_f1", "Selectivity (Std - Ctrl)", "#2ca02c", "^"),
-        ]
-        for col_name, label, color, marker in series_specs:
-            mean_vals = agg[(col_name, "mean")].to_numpy(dtype=float)
-            std_vals = agg[(col_name, "std")].to_numpy(dtype=float)
-            ax_top.plot(
-                c_vals,
-                mean_vals,
-                marker=marker,
-                linewidth=2.0,
-                color=color,
-                label=label,
-            )
-            ax_top.fill_between(
-                c_vals,
-                mean_vals - std_vals,
-                mean_vals + std_vals,
-                color=color,
-                alpha=0.14,
-            )
-
-        ax_top.axvline(
-            SELECTED_C,
-            color="black",
-            linestyle="--",
-            linewidth=1.2,
-            label=f"Chosen C = {SELECTED_C:g}",
-        )
-        ax_top.axhline(0.0, color="gray", linestyle=":", linewidth=1.0)
-        ax_top.set_xscale("log")
-        ax_top.set_title(f"{display_name} — Mean across layers & languages")
-        ax_top.set_ylabel("Macro F1 / Selectivity (val)")
-        ax_top.grid(True, which="both", linestyle=":", alpha=0.5)
-        ax_top.legend(loc="best", fontsize=8.5)
-
-        # Bottom row: Per-language validation selectivity vs. C (averaged over layers).
-        ax_bot = axes[1, col_idx]
-        for lang in languages:
-            ldf = mdf[mdf["language"] == lang]
-            l_agg = (
-                ldf.groupby("C")["val_selectivity_f1"]
-                .agg(["mean", "std"])
-                .sort_index()
-            )
-            lc_vals = l_agg.index.to_numpy(dtype=float)
-            l_mean = l_agg["mean"].to_numpy(dtype=float)
-            ax_bot.plot(
-                lc_vals,
-                l_mean,
-                marker="o",
-                linewidth=1.8,
-                label=LANGUAGE_FULL_NAME_MAP.get(lang, lang),
-            )
-
-        ax_bot.axvline(
-            SELECTED_C,
-            color="black",
-            linestyle="--",
-            linewidth=1.2,
-            label=f"Chosen C = {SELECTED_C:g}",
-        )
-        ax_bot.axhline(0.0, color="gray", linestyle=":", linewidth=1.0)
-        ax_bot.set_xscale("log")
-        ax_bot.set_xlabel("Logistic Regression C (inverse L2 strength, log scale)")
-        ax_bot.set_ylabel("Validation Selectivity (Std - Ctrl F1)")
-        ax_bot.set_title(f"{display_name} — Per-language selectivity")
-        ax_bot.grid(True, which="both", linestyle=":", alpha=0.5)
-        ax_bot.legend(loc="best", fontsize=8.5)
-
-    fig.suptitle(
-        "Validation-Set Regularization Sweep for Linear Probe (LRProbe)",
-        fontsize=13,
-        y=0.995,
-    )
-    fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.97))
-
-    plot_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(plot_path, dpi=200)
-    plt.close(fig)
-
-
 def run_c_sweep(
     model_names: list[str],
     languages: list[str],
@@ -591,9 +468,8 @@ def run_c_sweep(
     dtype_name: str = "float32",
     warm_start: bool = True,
     output_dir: str = DEFAULT_OUTPUT_DIR,
-    plot_path: str | None = DEFAULT_PLOT_PATH,
 ) -> pd.DataFrame:
-    """Execute the validation-set C sweep, save CSV summaries, and optionally plot."""
+    """Execute the validation-set C sweep and save CSV summaries."""
     if backend == "auto":
         resolved_backend = "gpu" if t.cuda.is_available() else "sklearn"
     else:
@@ -770,11 +646,6 @@ def run_c_sweep(
             f"sel={best_std['val_selectivity_f1_mean']:.4f})"
         )
 
-    if plot_path is not None:
-        plot_file = Path(plot_path)
-        plot_sweep_results(df, plot_file)
-        print(f"\nSaved plot to {plot_file}")
-
     return df
 
 
@@ -859,20 +730,9 @@ if __name__ == "__main__":
         default=DEFAULT_OUTPUT_DIR,
         help=f"Directory to save CSV files (default: {DEFAULT_OUTPUT_DIR})",
     )
-    parser.add_argument(
-        "--plot-path",
-        default=DEFAULT_PLOT_PATH,
-        help=f"Path to save summary figure (default: {DEFAULT_PLOT_PATH})",
-    )
-    parser.add_argument(
-        "--no-plot",
-        action="store_true",
-        help="Skip generating the plot PNG",
-    )
 
     args = parser.parse_args()
     output_dir = str(Path(args.output_dir).resolve())
-    plot_path = None if args.no_plot else str(Path(args.plot_path).resolve())
 
     # utils.py and sick.py use paths relative to the repo root (e.g. ./data/...).
     os.chdir(REPO_ROOT)
@@ -890,5 +750,4 @@ if __name__ == "__main__":
         dtype_name=args.dtype,
         warm_start=not args.no_warm_start,
         output_dir=output_dir,
-        plot_path=plot_path,
     )
