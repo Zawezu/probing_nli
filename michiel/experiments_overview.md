@@ -13,16 +13,17 @@ Current status of data collection, completed runs, and remaining supported exper
 | `olmo_model_hypothesis_only` | 32 | 256 / 256 (`train`, `test` only) | 12 / 12 |
 | `aya_expanse_hypothesis_only` | 32 | 256 / 256 (`train`, `test` only) | 12 / 12 |
 
-All variants cover the 4 languages: `en`, `es`, `nl`, `jp`.
+All variants cover the 4 languages: `en`, `es`, `nl`, `jp`. `llm_jp_3` activations (`384 / 384`) and responses (`12 / 12`) were regenerated on 2026-12-24 after fixing its chat template in `utils.py` (`c4bf242`).
 
 ## 2. Completed Experiments
 
 ### 2a. List of Experiments
 | Experiment | Scope | Outputs |
 | --- | --- | --- |
-| **Experiment 1 — full prompt (`lr` & `mm`)** | `olmo_model`, `aya_expanse`, `eurollm_9b`, `llm_jp_3` · `en`, `es`, `nl`, `jp` · `standard` + `control` · all layers (`42` for `eurollm_9b`, `32` for others) | `data/experiment_results/experiment_1/` (96 `.pkl` total across `lr`+`mm` incl. hyp-only), `data/probes/*/{logistic_regression,mass_mean}/` (1,616 probes each), `data/csvs/probe_performance/test_{f1,marginal_f1}_lr.csv` (`mm` CSV export pending) |
-| **Experiment 1 — hypothesis-only (`lr` & `mm`)** | `olmo_model_hypothesis_only`, `aya_expanse_hypothesis_only` · `en`, `es`, `nl`, `jp` · `standard` + `control` · 32 layers | Included in the 96 `.pkl` files, `data/probes/`, and `lr` CSVs above (`mm` CSV export pending) |
-| **Regularization sweep (`C`) on `val`** | All 4 models (`olmo_model`, `aya_expanse`, `eurollm_9b`, `llm_jp_3`) · `en`, `es`, `nl`, `jp` · all layers (`32`/`42`) · `C ∈ {1e-5..10}` · `standard` + `control` (`test` untouched) | `data/csvs/c_sweep_val/` (all 4 models), `plots/c_sweep_val.png`, `plots/c_sweep_val_pair2.png`, `michiel/c_sweep_val_findings.md` (currently summarizes `olmo_model` & `aya_expanse`) |
+| **Experiment 1 — full prompt (`lr` & `mm`)** | `olmo_model`, `aya_expanse`, `eurollm_9b`, `llm_jp_3` · `en`, `es`, `nl`, `jp` · `standard` + `control` · all layers (`42` for `eurollm_9b`, `32` for others) | `data/experiment_results/experiment_1/` (112 `.pkl` total: 96 base incl. hyp-only + 16 `jp` `orig_labels`), `data/probes/*/{logistic_regression,mass_mean}/` (1,892 probes each: 1,616 base + 276 `jp` `orig_labels`), `data/csvs/probe_performance/test_{f1,marginal_f1}_{lr,mm}.csv` (`56` / `28` metric columns). `llm_jp_3` base `lr` & `mm` were re-run on the regenerated activations. |
+| **Experiment 1 — hypothesis-only (`lr` & `mm`)** | `olmo_model_hypothesis_only`, `aya_expanse_hypothesis_only` · `en`, `es`, `nl`, `jp` · `standard` + `control` · 32 layers | Included in the 112 `.pkl` files, `data/probes/`, and all four `lr` & `mm` CSVs above. |
+| **Experiment 1 — Japanese original-labels ablation (`-fol`, `lr` & `mm`)** | `olmo_model`, `aya_expanse`, `eurollm_9b`, `llm_jp_3` · `jp` · `standard` + `control` · all layers (`42` for `eurollm_9b`, `32` for others) | Included above: 16 `jp,*,*,*,orig_labels.pkl` files, 276 `*_orig_labels.pkl` probes per probe type (`64` each for 32-layer models, `84` for `eurollm_9b`), and `8` / `4` `orig_labels` columns in `test_{f1,marginal_f1}_{lr,mm}.csv`. **Note:** `llm_jp_3` `orig_labels` (`lr` & `mm`) predates the chat-template regeneration. |
+| **Regularization sweep (`C`) on `val`** | All 4 models (`olmo_model`, `aya_expanse`, `eurollm_9b`, `llm_jp_3`) · `en`, `es`, `nl`, `jp` · all layers (`32`/`42`) · `C ∈ {1e-5..10}` · `standard` + `control` (`test` untouched) | `data/csvs/c_sweep_val/` (`3,864` rows, regenerated post-`llm_jp_3` fix), `plots/c_sweep_val.png`, `plots/c_sweep_val_pair2.png` (predates `llm_jp_3` regen), `michiel/c_sweep_val_findings.md` (summarizes all 4 models) |
 
 ### 2b. Figures and Tables
 
@@ -42,22 +43,26 @@ All variants cover the 4 languages: `en`, `es`, `nl`, `jp`.
 - Figure 12: Mass-mean probes trained and tested within the same language at each layer, for Olmo (left) and Aya (right).
 
 #### Updated / new
-- Figure: C Sweep experiment
+- Figure: C Sweep experiment (`plots/c_sweep_val_pair2.png` needs regeneration to match the updated `llm_jp_3` CSVs)
 
-## 3. Supported Experiments Not Yet Run
+## 3. Supported Experiments Not Yet Run / Pending Updates
 
 ### Experiment 1 (`experiment_1.py`)
 
-- **Export `mm` CSVs** (results `.pkl` already exist for all 6 variants):
+- **Re-run Japanese original-labels ablation (`-fol`) for `llm_jp_3`** (existing `llm_jp_3` `orig_labels` files predate the chat-template regeneration):
   ```bash
+  uv run experiment_1.py -m llm_jp_3 -pt lr -fol -l jp
+  uv run experiment_1.py -m llm_jp_3 -pt mm -fol -l jp
+  ```
+  Then re-export CSVs:
+  ```bash
+  uv run michiel/export_exp1_csvs.py
   uv run michiel/export_exp1_csvs.py --probe-type mm
   ```
-- **Japanese original-labels ablation (`-fol`):**
-  ```bash
-  uv run experiment_1.py -pt lr -fol -l jp
-  uv run experiment_1.py -pt mm -fol -l jp
-  ```
-  Then re-export CSVs (`uv run michiel/export_exp1_csvs.py` and `--probe-type mm`).
+
+### Validation Regularization Sweep (`michiel/sweep_lr_c_val.py`)
+
+- `data/csvs/c_sweep_val/` and `michiel/c_sweep_val_findings.md` are up to date for all 4 models post-`llm_jp_3` fix; `plots/c_sweep_val_pair2.png` still predates the `llm_jp_3` regeneration and should be regenerated to match the updated CSVs.
 
 ### Experiment 2 — Cross-Lingual Transfer & Refitting (`experiment_2.py`)
 
