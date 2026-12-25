@@ -22,8 +22,10 @@ All variants cover the 4 languages: `en`, `es`, `nl`, `jp`. `llm_jp_3` activatio
 | --- | --- | --- |
 | **Experiment 1 — full prompt (`lr` & `mm`)** | `olmo_model`, `aya_expanse`, `eurollm_9b`, `llm_jp_3` · `en`, `es`, `nl`, `jp` · `standard` + `control` · all layers (`42` for `eurollm_9b`, `32` for others) | `data/experiment_results/experiment_1/` (112 `.pkl` total: 96 base incl. hyp-only + 16 `jp` `orig_labels`), `data/probes/*/{logistic_regression,mass_mean}/` (1,892 probes each: 1,616 base + 276 `jp` `orig_labels`), `data/csvs/probe_performance/test_{f1,marginal_f1}_{lr,mm}.csv` (`56` / `28` metric columns). `llm_jp_3` base `lr` & `mm` were re-run on the regenerated activations. |
 | **Experiment 1 — hypothesis-only (`lr` & `mm`)** | `olmo_model_hypothesis_only`, `aya_expanse_hypothesis_only` · `en`, `es`, `nl`, `jp` · `standard` + `control` · 32 layers | Included in the 112 `.pkl` files, `data/probes/`, and all four `lr` & `mm` CSVs above. |
-| **Experiment 1 — Japanese original-labels ablation (`-fol`, `lr` & `mm`)** | `olmo_model`, `aya_expanse`, `eurollm_9b`, `llm_jp_3` · `jp` · `standard` + `control` · all layers (`42` for `eurollm_9b`, `32` for others) | Included above: 16 `jp,*,*,*,orig_labels.pkl` files, 276 `*_orig_labels.pkl` probes per probe type (`64` each for 32-layer models, `84` for `eurollm_9b`), and `8` / `4` `orig_labels` columns in `test_{f1,marginal_f1}_{lr,mm}.csv`. **Note:** `llm_jp_3` `orig_labels` (`lr` & `mm`) predates the chat-template regeneration. |
-| **Regularization sweep (`C`) on `val`** | All 4 models (`olmo_model`, `aya_expanse`, `eurollm_9b`, `llm_jp_3`) · `en`, `es`, `nl`, `jp` · all layers (`32`/`42`) · `C ∈ {1e-5..10}` · `standard` + `control` (`test` untouched) | `data/csvs/c_sweep_val/` (`3,864` rows, regenerated post-`llm_jp_3` fix), `plots/c_sweep_val.png`, `plots/c_sweep_val_pair2.png` (predates `llm_jp_3` regen), `michiel/c_sweep_val_findings.md` (summarizes all 4 models) |
+| **Experiment 1 — Japanese original-labels ablation (`-fol`, `lr` & `mm`)** | `olmo_model`, `aya_expanse`, `eurollm_9b`, `llm_jp_3` · `jp` · `standard` + `control` · all layers (`42` for `eurollm_9b`, `32` for others) | Included above: 16 `jp,*,*,*,orig_labels.pkl` files, 276 `*_orig_labels.pkl` probes per probe type (`64` each for 32-layer models, `84` for `eurollm_9b`), and `8` / `4` `orig_labels` columns in `test_{f1,marginal_f1}_{lr,mm}.csv`. **Complete:** `llm_jp_3` `orig_labels` (`lr` & `mm`) was re-run on the regenerated activations on 2026-12-25 and all four `probe_performance` CSVs were re-exported. |
+| **Regularization sweep (`C`) on `val`** | All 4 models (`olmo_model`, `aya_expanse`, `eurollm_9b`, `llm_jp_3`) · `en`, `es`, `nl`, `jp` · all layers (`32`/`42`) · `C ∈ {1e-5..10}` · `standard` + `control` (`test` untouched) | `data/csvs/c_sweep_val/` (`3,864` rows, regenerated post-`llm_jp_3` fix), `../probing_plotting/figures/c_sweep/c_sweep_val.pdf` (regenerated post-fix), `michiel/c_sweep_val_findings.md` (summarizes all 4 models) |
+| **Experiment 2 — cross-lingual transfer & 2-iter refit (partial)** | `olmo_model`, `aya_expanse`, `eurollm_9b`, `llm_jp_3` · all 12 directed pairs · `standard` + `control` · all layers (`42` for `eurollm_9b`, `32` for others) | `data/experiment_results/experiment_2/` (`288` `.pkl` files: `mm` 0-iter = `96`, `lr` 0-iter = `96`, `lr` 2-iter = `96`). `lr` 1000-iter and CSV exports (`test_a` / `test_b`) still pending. |
+| **Experiment 3 — zero-shot model predictions** | `olmo_model`, `aya_expanse`, `eurollm_9b`, `llm_jp_3` · `en`, `es`, `nl`, `jp` | **Complete:** paper Table 1 (`tab:llm-output-f1`) verified exact against all current `responses_merged.json` files (including regenerated `llm_jp_3`) on 2026-12-25. Local `.pkl` files under `data/experiment_results/experiment_3/` are not saved on disk (run `uv run experiment_3.py --tables` only if needed). |
 
 ### 2b. Figures and Tables
 
@@ -43,40 +45,38 @@ All variants cover the 4 languages: `en`, `es`, `nl`, `jp`. `llm_jp_3` activatio
 - Figure 12: Mass-mean probes trained and tested within the same language at each layer, for Olmo (left) and Aya (right).
 
 #### Updated / new
-- Figure: C Sweep experiment (`plots/c_sweep_val_pair2.png` needs regeneration to match the updated `llm_jp_3` CSVs)
+- **Experiment 1 probe figures (`../probing_plotting/figures/dec2026/`):** `all4_by_model.pdf`, `all4_by_language.pdf`, `test_f1_lr_by_model.pdf`, and `test_f1_lr_by_language.pdf` regenerated on 2026-12-25 from the post-`llm_jp_3`-fix CSVs. (Note: `../probing_plotting/csvs/dec2026/` was synced before the 2026-12-25 `llm_jp_3` `orig_labels` re-export, so re-sync before plotting `-fol` comparisons.)
+- **Hypothesis-only overlay figure:** `../probing_plotting/figures/dec2026/olmo_aya_by_model_hyp_overlay.pdf` (2-model ACL single-column overlay of `olmo_model` and `aya_expanse` full-prompt vs hypothesis-only F1 and selectivity, generated via `plot_probes.py --by-model --hyp-overlay`).
+- **C Sweep figure:** `../probing_plotting/figures/c_sweep/c_sweep_val.pdf` (up to date with the post-`llm_jp_3`-fix `c_sweep_val` CSVs).
 
 ## 3. Supported Experiments Not Yet Run / Pending Updates
 
 ### Experiment 1 (`experiment_1.py`)
 
-- **Re-run Japanese original-labels ablation (`-fol`) for `llm_jp_3`** (existing `llm_jp_3` `orig_labels` files predate the chat-template regeneration):
-  ```bash
-  uv run experiment_1.py -m llm_jp_3 -pt lr -fol -l jp
-  uv run experiment_1.py -m llm_jp_3 -pt mm -fol -l jp
-  ```
-  Then re-export CSVs:
-  ```bash
-  uv run michiel/export_exp1_csvs.py
-  uv run michiel/export_exp1_csvs.py --probe-type mm
-  ```
+- All Experiment 1 runs (base, hypothesis-only, and Japanese `-fol` ablation for `lr` and `mm`) and all four `data/csvs/probe_performance/` CSV exports are **complete** and post-`llm_jp_3` chat-template fix.
 
 ### Validation Regularization Sweep (`michiel/sweep_lr_c_val.py`)
 
-- `data/csvs/c_sweep_val/` and `michiel/c_sweep_val_findings.md` are up to date for all 4 models post-`llm_jp_3` fix; `plots/c_sweep_val_pair2.png` still predates the `llm_jp_3` regeneration and should be regenerated to match the updated CSVs.
+- `data/csvs/c_sweep_val/`, `michiel/c_sweep_val_findings.md`, and `../probing_plotting/figures/c_sweep/c_sweep_val.pdf` are all up to date for all 4 models post-`llm_jp_3` fix.
 
 ### Experiment 2 — Cross-Lingual Transfer & Refitting (`experiment_2.py`)
 
-- Not yet run for any current model (defaults to `MODEL_NAMES`, so pass `-m` if running one pair at a time):
+- **Completed (288 `.pkl` files):** `mm` 0-iter (`96`), `lr` 0-iter (`96`), and `lr` 2-iter (`96`) across all 4 models, 12 directed pairs, and both tasks.
+- **Remaining:** `lr` 1000-iter refit (plus optional `-fol` ablation) and `test_a` / `test_b` CSV exports:
   ```bash
-  uv run experiment_2.py -pt mm -nr 1
-  uv run experiment_2.py -pt lr -nr 2 -ir 2
-  uv run experiment_2.py -pt lr -nr 2 -ir 1000
+  OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 uv run experiment_2.py -pt lr -nr 2 -ir 1000
+  ```
+  Then export CSVs:
+  ```bash
+  uv run michiel/export_exp1_csvs.py --results-dir data/experiment_results/experiment_2 --split test_a --probe-type lr --metrics f1
+  uv run michiel/export_exp1_csvs.py --results-dir data/experiment_results/experiment_2 --split test_b --probe-type lr --metrics f1
+  uv run michiel/export_exp1_csvs.py --results-dir data/experiment_results/experiment_2 --split test_a --probe-type mm --metrics f1
+  uv run michiel/export_exp1_csvs.py --results-dir data/experiment_results/experiment_2 --split test_b --probe-type mm --metrics f1
   ```
 
 ### Experiment 3 — Zero-Shot Model Predictions (`experiment_3.py`)
 
-- All 6 variants now have 12/12 `responses_merged.json` files, so Experiment 3 is unblocked.
-- Run via `experiments_manager.ipynb` (`run_experiment_3(languages, model_names)`).
+- **Complete** (verified against current `responses_merged.json` files on 2026-12-25; no local `.pkl` cache in `data/experiment_results/experiment_3/`).
 
 ### Probe Similarity (`probe_similarity_experiment.py`)
 

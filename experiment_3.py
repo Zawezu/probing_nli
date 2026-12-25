@@ -1,3 +1,4 @@
+import argparse
 from typing import Any
 import pandas as pd
 from torch.utils.data import Dataset
@@ -6,9 +7,9 @@ from pathlib import Path
 import json
 from pandas.core.frame import DataFrame
 
-from experiment_common_code import ExperimentResult
+from experiment_common_code import ExperimentResult, plot_confusion_matrix
 from sick import SICKMergedDataset, calculate_majority_class_baseline_f1
-from utils import LABEL_MAP, REVERSE_LABEL_MAP
+from utils import LABEL_MAP, LANGUAGES, MODEL_NAMES, REVERSE_LABEL_MAP
 
 RESPONSES_FOLDER = "./data/responses"
 LABEL_ACCEPTED_VERSIONS: dict[str, dict[str, list[str]]] = {
@@ -556,11 +557,85 @@ def run_experiment_3(
 
 
 if __name__ == "__main__":
-    languages = ["en"]
-    model_names = ["olmo_model"]
-
-    run_experiment_3(languages, model_names, save_results=False)
-
-    exp_result = ExperimentResult.get_from_file(
-        3, "en", "standard", "model_pred", "olmo_model"
+    parser = argparse.ArgumentParser(
+        description="Run Experiment 3 (zero-shot model predictions), print summary tables, and optionally save confusion matrices."
     )
+    parser.add_argument("-m", "--models", help="model names", nargs="*", default=MODEL_NAMES)
+    parser.add_argument("-l", "--languages", help="languages", nargs="*", default=LANGUAGES)
+    parser.add_argument(
+        "-sr",
+        "--save-results",
+        help="whether to save ExperimentResult pickle files",
+        nargs="?",
+        default="True",
+        const="True",
+    )
+    parser.add_argument(
+        "--skip-run",
+        action="store_true",
+        help="skip running experiment 3 and only build tables/plots from saved results",
+    )
+    parser.add_argument(
+        "--tables",
+        action="store_true",
+        help="print summary DataFrames and LaTeX tables for each model",
+    )
+    parser.add_argument(
+        "--include-strict",
+        action="store_true",
+        help="include strict exact-match rows in summary tables",
+    )
+    parser.add_argument(
+        "--include-control",
+        action="store_true",
+        help="include control (always-neutral) rows in summary tables",
+    )
+    parser.add_argument(
+        "--include-unk",
+        action="store_true",
+        help="include f1_including_unk column in summary tables",
+    )
+    parser.add_argument(
+        "--plot-cm",
+        action="store_true",
+        help="save test confusion matrix plots (including unknown predictions)",
+    )
+
+    args: argparse.Namespace = parser.parse_args()
+    print(args)
+
+    model_names: list[str] = args.models
+    languages: list[str] = args.languages
+    save_results: bool = args.save_results.lower() == "true"
+
+    if not args.skip_run:
+        run_experiment_3(languages, model_names, save_results=save_results)
+
+    if args.tables:
+        for model_name in model_names:
+            print(f"\n=== Experiment 3: {model_name} ===")
+            creator = E3DataframeCreator(
+                model_name,
+                languages,
+                include_unk=args.include_unk,
+                include_control=args.include_control,
+                include_strict=args.include_strict,
+            )
+            df: DataFrame = creator.create_dataframe()
+            print(df)
+            print("\n" + creator.to_latex(df))
+
+    if args.plot_cm:
+        for model_name in model_names:
+            for language in languages:
+                exp_result: ExperimentResult = ExperimentResult.get_from_file(
+                    3, language, "standard", "model_pred", model_name
+                )
+                plot_confusion_matrix(
+                    exp_result,
+                    "test",
+                    show=False,
+                    save=True,
+                    filename=f"e3_cm_{model_name}_{language}.png",
+                    include_unknown=True,
+                )
