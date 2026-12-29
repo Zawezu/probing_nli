@@ -151,30 +151,44 @@ class LRProbe:
 
         self.lr_model.fit(X_scaled, y)
 
-    def get_vector(self, per_class: bool = False) -> np.ndarray:
+    def get_vector(
+        self, per_class: bool = False, include_intercept: bool = False
+    ) -> np.ndarray:
         """Return the probe's weight vectors, optionally concatenated with intercepts.
 
+        Intercepts are excluded by default because L2 regularization shrinks
+        ``coef_`` while leaving ``intercept_`` unregularized, so including the
+        class biases causes similarity metrics to reflect class-prior skew
+        rather than weight-direction alignment.
+
         Args:
-            per_class: If True, return shape (n_classes, n_features+1) — one row per
-                class with coefficients and intercept appended.
-                If False, return shape (1, n_classes*n_features + n_classes) — all
-                coefficients flattened followed by all intercepts.
+            per_class: If True, return one row per class: shape
+                (n_classes, n_features) when include_intercept=False, or
+                (n_classes, n_features+1) when include_intercept=True.
+                If False, return flattened shape (1, n_classes*n_features) or
+                (1, n_classes*n_features + n_classes).
+            include_intercept: Whether to append the class intercept (bias) terms.
         """
         coef = self.lr_model.coef_  # shape (3, n)
         intercept = self.lr_model.intercept_  # shape (3,)
 
         if per_class:
-            # Return shape (3, n+1) - concatenate coef and intercept for each class
-            return np.concatenate([coef, intercept.reshape(-1, 1)], axis=1)
+            if include_intercept:
+                return np.concatenate([coef, intercept.reshape(-1, 1)], axis=1)
+            return coef
         else:
-            # Flatten and add dummy dimension for consistency
             flattened_coef = coef.flatten()
-            flattened_intercept = intercept.flatten()
-            flattened = np.concatenate([flattened_coef, flattened_intercept])
-            return flattened.reshape(1, -1)  # shape (1, 3n+3)
+            if include_intercept:
+                flattened = np.concatenate([flattened_coef, intercept.flatten()])
+            else:
+                flattened = flattened_coef
+            return flattened.reshape(1, -1)
 
     def calculate_cosine_similarity(
-        self, second_lr_probe: Any, per_class: bool = False
+        self,
+        second_lr_probe: Any,
+        per_class: bool = False,
+        include_intercept: bool = False,
     ) -> dict[int, float]:
         """
         Calculate cosine similarity between this probe and another.
@@ -183,21 +197,30 @@ class LRProbe:
             second_lr_probe: The other LRProbe to compare with
             per_class: If True, return similarity for each class separately.
                       If False, return similarity for the flattened vectors as class 0.
+            include_intercept: Whether to include class bias terms (default: False).
 
         Returns:
             Dictionary mapping class index to cosine similarity value
         """
         if per_class:
-            vector_1 = self.get_vector(per_class=True)  # shape (3, n+1)
-            vector_2 = second_lr_probe.get_vector(per_class=True)  # shape (3, n+1)
+            vector_1 = self.get_vector(
+                per_class=True, include_intercept=include_intercept
+            )
+            vector_2 = second_lr_probe.get_vector(
+                per_class=True, include_intercept=include_intercept
+            )
             similarities = {}
             for i in range(vector_1.shape[0]):
                 sim = cosine_similarity(vector_1[i : i + 1], vector_2[i : i + 1])[0, 0]
                 similarities[int(self.lr_model.classes_[i])] = sim
             return similarities
         else:
-            vector_1 = self.get_vector(per_class=False)  # shape (1, 3n+3)
-            vector_2 = second_lr_probe.get_vector(per_class=False)  # shape (1, 3n+3)
+            vector_1 = self.get_vector(
+                per_class=False, include_intercept=include_intercept
+            )
+            vector_2 = second_lr_probe.get_vector(
+                per_class=False, include_intercept=include_intercept
+            )
             sim = cosine_similarity(vector_1, vector_2)[0, 0]
             return {0: sim}
 
@@ -206,6 +229,7 @@ class LRProbe:
         second_lr_probe: "LRProbe",
         per_class: bool = False,
         normalise: bool = True,
+        include_intercept: bool = False,
     ) -> dict[int, float]:
         """Calculate L2 (Euclidean) distance between this probe and another LRProbe.
 
@@ -213,13 +237,18 @@ class LRProbe:
             second_lr_probe: The other LRProbe to compare with.
             per_class: If True, return distance per class; if False, use flattened vectors.
             normalise: If True, unit-normalise both vectors before computing the distance.
+            include_intercept: Whether to include class bias terms (default: False).
 
         Returns:
             Dictionary mapping class index (or 0 for flattened) to L2 distance.
         """
         if per_class:
-            vector_1 = self.get_vector(per_class=True)
-            vector_2 = second_lr_probe.get_vector(per_class=True)
+            vector_1 = self.get_vector(
+                per_class=True, include_intercept=include_intercept
+            )
+            vector_2 = second_lr_probe.get_vector(
+                per_class=True, include_intercept=include_intercept
+            )
             l2_dists = {}
             for i in range(vector_1.shape[0]):
                 v1, v2 = vector_1[i], vector_2[i]
@@ -229,8 +258,12 @@ class LRProbe:
                 l2_dists[int(self.lr_model.classes_[i])] = np.linalg.norm(v1 - v2)
             return l2_dists
         else:
-            vector_1 = self.get_vector(per_class=False)
-            vector_2 = second_lr_probe.get_vector(per_class=False)
+            vector_1 = self.get_vector(
+                per_class=False, include_intercept=include_intercept
+            )
+            vector_2 = second_lr_probe.get_vector(
+                per_class=False, include_intercept=include_intercept
+            )
             v1, v2 = vector_1[0], vector_2[0]
             if normalise:
                 v1 = v1 / (np.linalg.norm(v1) + 1e-10)

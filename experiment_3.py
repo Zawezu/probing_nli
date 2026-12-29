@@ -9,9 +9,10 @@ from pandas.core.frame import DataFrame
 
 from experiment_common_code import ExperimentResult, plot_confusion_matrix
 from sick import SICKMergedDataset, calculate_majority_class_baseline_f1
-from utils import LABEL_MAP, LANGUAGES, MODEL_NAMES, REVERSE_LABEL_MAP
+from utils import CSVS_FOLDER, LABEL_MAP, LANGUAGES, MODEL_NAMES, REVERSE_LABEL_MAP
 
 RESPONSES_FOLDER = "./data/responses"
+DEFAULT_E3_CSV_PATH = f"{CSVS_FOLDER}/direct_prompting/experiment_3_metrics.csv"
 LABEL_ACCEPTED_VERSIONS: dict[str, dict[str, list[str]]] = {
     "en": {
         "neutral": ["neutral"],
@@ -206,32 +207,39 @@ class E3DataframeCreator:
         languages: list[str],
         include_unk: bool = False,
         include_control: bool = False,
-        include_strict=False,
+        include_strict: bool = False,
+        include_pr: bool = False,
+        results: dict[tuple[str, str, str], ExperimentResult] | None = None,
     ) -> None:
         """
         Store configuration for building the experiment 3 metrics dataframe.
 
         Args:
-            model_name: Model whose saved ExperimentResult files to load.
+            model_name: Model whose ExperimentResult files to load.
             languages: Language codes to include as rows in the dataframe.
-            include_unk: If True, add an extra "f1 including unk" row.
-            include_control: If True, add a "{language}_control" column alongside each language.
-            include_strict: If True, add a "{language}_strict" column alongside each language.
+            include_unk: If True, add extra "... including unk" columns.
+            include_control: If True, add a "{language}_control" row alongside each language.
+            include_strict: If True, add a "{language}_strict" row alongside each language.
+            include_pr: If True, include macro and per-class precision and recall columns.
+            results: Optional in-memory cache keyed by (model_name, language, task);
+                falls back to loading saved ExperimentResult files from disk when absent.
         """
         self.model_name: str = model_name
         self.languages: list[str] = languages
         self.include_unk: bool = include_unk
         self.include_control: bool = include_control
         self.include_strict: bool = include_strict
+        self.include_pr: bool = include_pr
+        self.results: dict[tuple[str, str, str], ExperimentResult] = results or {}
 
     def create_dataframe(self) -> DataFrame:
         """
-        Build and return a DataFrame of F1 metrics from saved experiment 3 results.
+        Build and return a DataFrame of metrics from experiment 3 results.
 
         Rows are languages (plus optional control/strict variants); columns are metrics
-        (f1, per-class f1 for each label, percentage of unknown responses, majority class
-        baseline f1). The DataFrame is transposed so languages are rows and metrics are
-        columns.
+        (f1, per-class f1 for each label, optional precision/recall metrics, percentage of
+        unknown responses, majority class baseline f1). The DataFrame is transposed so
+        languages are rows and metrics are columns.
         """
         self.data: dict[str, Any] = {}
 
@@ -241,6 +249,19 @@ class E3DataframeCreator:
         self.add_row("per_class_f1", cls=0)
         self.add_row("per_class_f1", cls=1)
         self.add_row("per_class_f1", cls=2)
+        if self.include_pr:
+            self.add_row("precision")
+            if self.include_unk:
+                self.add_row("precision_including_unk")
+            self.add_row("per_class_precision", cls=0)
+            self.add_row("per_class_precision", cls=1)
+            self.add_row("per_class_precision", cls=2)
+            self.add_row("recall")
+            if self.include_unk:
+                self.add_row("recall_including_unk")
+            self.add_row("per_class_recall", cls=0)
+            self.add_row("per_class_recall", cls=1)
+            self.add_row("per_class_recall", cls=2)
         self.add_row("unk_count")
 
         df: DataFrame = pd.DataFrame.from_dict(self.data, orient="index")
@@ -282,6 +303,14 @@ class E3DataframeCreator:
             f"f1 for {REVERSE_LABEL_MAP[0]}": "E",
             f"f1 for {REVERSE_LABEL_MAP[1]}": "N",
             f"f1 for {REVERSE_LABEL_MAP[2]}": "C",
+            "precision": "P",
+            f"precision for {REVERSE_LABEL_MAP[0]}": "E P",
+            f"precision for {REVERSE_LABEL_MAP[1]}": "N P",
+            f"precision for {REVERSE_LABEL_MAP[2]}": "C P",
+            "recall": "R",
+            f"recall for {REVERSE_LABEL_MAP[0]}": "E R",
+            f"recall for {REVERSE_LABEL_MAP[1]}": "N R",
+            f"recall for {REVERSE_LABEL_MAP[2]}": "C R",
             "% unk": r"\% unk",
             "baseline f1": "MC",
         }
@@ -343,9 +372,13 @@ class E3DataframeCreator:
         else:
             probing_task = "standard"
 
-        exp_result: ExperimentResult = ExperimentResult.get_from_file(
-            3, language, probing_task, "model_pred", self.model_name
-        )
+        cache_key = (self.model_name, language, probing_task)
+        if cache_key in self.results:
+            exp_result = self.results[cache_key]
+        else:
+            exp_result = ExperimentResult.get_from_file(
+                3, language, probing_task, "model_pred", self.model_name
+            )
         metric_values = exp_result.get_metric("test", metric)
 
         if len(metric_values) != 1:
@@ -354,8 +387,6 @@ class E3DataframeCreator:
 
         if cls is not None:
             metric_value = metric_value[str(cls)]
-
-        print(metric_value)
 
         return metric_value
 
@@ -593,7 +624,19 @@ if __name__ == "__main__":
     parser.add_argument(
         "--include-unk",
         action="store_true",
-        help="include f1_including_unk column in summary tables",
+        help="include *_including_unk columns in summary tables",
+    )
+    parser.add_argument(
+        "--include-pr",
+        action="store_true",
+        help="include macro and per-class precision and recall in summary tables and CSV export",
+    )
+    parser.add_argument(
+        "--export-csv",
+        nargs="?",
+        const=DEFAULT_E3_CSV_PATH,
+        default=None,
+        help=f"export combined metrics table to CSV (default: {DEFAULT_E3_CSV_PATH})",
     )
     parser.add_argument(
         "--plot-cm",
@@ -608,29 +651,58 @@ if __name__ == "__main__":
     languages: list[str] = args.languages
     save_results: bool = args.save_results.lower() == "true"
 
+    results_cache: dict[tuple[str, str, str], ExperimentResult] = {}
     if not args.skip_run:
-        run_experiment_3(languages, model_names, save_results=save_results)
+        exp_results = run_experiment_3(languages, model_names, save_results=save_results)
+        for res in exp_results:
+            results_cache[(res.model_name, res.language, res.probing_task)] = res
 
-    if args.tables:
+    if args.tables or args.export_csv:
+        csv_frames: list[DataFrame] = []
         for model_name in model_names:
-            print(f"\n=== Experiment 3: {model_name} ===")
             creator = E3DataframeCreator(
                 model_name,
                 languages,
                 include_unk=args.include_unk,
                 include_control=args.include_control,
                 include_strict=args.include_strict,
+                include_pr=args.include_pr,
+                results=results_cache,
             )
             df: DataFrame = creator.create_dataframe()
-            print(df)
-            print("\n" + creator.to_latex(df))
+            if args.tables:
+                print(f"\n=== Experiment 3: {model_name} ===")
+                print(df)
+                print("\n" + creator.to_latex(df))
+            if args.export_csv:
+                export_df = df.sort_index().copy()
+                export_df.insert(0, "language", export_df.index)
+                export_df.insert(0, "model", model_name)
+                export_df.columns = [
+                    col.replace("% unk", "unk_pct")
+                    .replace(" for ", "_")
+                    .replace(" ", "_")
+                    for col in export_df.columns
+                ]
+                csv_frames.append(export_df.reset_index(drop=True))
+
+        if args.export_csv:
+            csv_path = Path(args.export_csv)
+            csv_path.parent.mkdir(parents=True, exist_ok=True)
+            combined_df = pd.concat(csv_frames, ignore_index=True)
+            combined_df.to_csv(csv_path, index=False)
+            print(f"\nExported Experiment 3 metrics CSV to {csv_path}")
 
     if args.plot_cm:
         for model_name in model_names:
             for language in languages:
-                exp_result: ExperimentResult = ExperimentResult.get_from_file(
-                    3, language, "standard", "model_pred", model_name
-                )
+                cache_key = (model_name, language, "standard")
+                if cache_key in results_cache:
+                    exp_result = results_cache[cache_key]
+                else:
+                    exp_result = ExperimentResult.get_from_file(
+                        3, language, "standard", "model_pred", model_name
+                    )
                 plot_confusion_matrix(
                     exp_result,
                     "test",
