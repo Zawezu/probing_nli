@@ -1,23 +1,25 @@
 [project]
-name = "bachelor-thesis"
-version = "0.1.0"
-description = "Add your description here"
+name = "multilingual-interpretability"
+version = "0.2.0"
+description = "Experiments!"
 readme = "README.md"
 requires-python = ">=3.12, <3.13"
 dependencies = [
-  "datasets>=4.6.1",
+  "huggingface-hub>=1.14.0",
   "icecream>=2.1.11",
   "ipykernel>=7.2.0",
   "ipywidgets>=8.1.8",
-  "jaxtyping>=0.3.9",
   "jupyter>=1.1.1",
   "matplotlib>=3.10.8",
   "nltk>=3.9.4",
+  "numpy>=2.4.4",
   "pandas>=3.0.1",
   "pip>=26.0.1",
   "scikit-learn>=1.8.0",
+  "scipy>=1.17.1",
   "seaborn>=0.13.2",
   "torch == 2.10.0+cu130",
+  "tqdm>=4.67.3",
   "transformers>=5.2.0",
 ]
 
@@ -32,9 +34,6 @@ explicit = true
 
 [tool.uv.sources]
 torch = [
-  { index = "pytorch-cu130", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
-]
-torchvision = [
   { index = "pytorch-cu130", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
 ]
 # Python 3.13 wheel - incompatible with this project's requires-python (>=3.12,<3.13),
