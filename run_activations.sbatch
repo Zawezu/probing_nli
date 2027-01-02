@@ -10,10 +10,8 @@
 #SBATCH --output=logs/%x_%A_%a.out
 #SBATCH --error=logs/%x_%A_%a.err
 
-# Snellius gpu_h100 notes (1/4 node smallest allocation):
-# - 16 CPU cores, 1 NVIDIA H100 GPU, 180 GiB host RAM (allocated automatically; omit --mem)
-# - Max walltime: 120:00:00 (shorter requests schedule faster)
-# - Billing weight: 192 SBU per GPU-hour
+# Adjust partition and resource flags above for your SLURM cluster.
+# Example target: 16 CPU cores, 1 NVIDIA H100 GPU, node-local scratch in $TMPDIR.
 
 set -euo pipefail
 
@@ -43,8 +41,8 @@ if [ ! -f "$SUBMIT_DIR/data/sick/SICK_merged.json" ]; then
     exit 1
 fi
 
-# Load modules / activate your Snellius environment here if needed, e.g.:
-# module load 2024
+# Load modules / activate your cluster environment here if needed, e.g.:
+# module load ...
 # source "$SUBMIT_DIR/.venv/bin/activate"
 
 # Stage per-batch activation and response writes on node-local scratch ($TMPDIR)
